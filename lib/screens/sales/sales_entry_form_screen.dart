@@ -339,7 +339,7 @@ class _SalesEntryFormScreenState extends State<SalesEntryFormScreen> {
   Future<void> _pickFromFileManager() async {
     try {
       // Gunakan FileType.any agar tidak terkena bug filter MIME di beberapa HP Android
-      final result = await FilePicker.pickFiles(
+      final result = await FilePicker.platform.pickFiles(
         type: FileType.any,
         withData: true,
       );
