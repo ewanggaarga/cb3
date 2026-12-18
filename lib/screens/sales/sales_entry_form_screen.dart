@@ -60,6 +60,7 @@ class _SalesEntryFormScreenState extends State<SalesEntryFormScreen> {
   late final DriveUploadService _driveUploadService;
 
   late HistoryEntryType _entryType;
+  late DateTime _selectedDate;
   List<ProductModel> _products = const [];
   bool _loadingProducts = true;
   ProductModel? _selectedProduct;
@@ -91,6 +92,10 @@ class _SalesEntryFormScreenState extends State<SalesEntryFormScreen> {
 
     final existing = widget.existingEntry;
     _entryType = existing?.entryType ?? widget.initialEntryType;
+    _selectedDate = SalesHistoryModel.parseDate(
+          existing?.transactionDate ?? existing?.createdAt,
+        ) ??
+        DateTime.now();
 
     _quantityController = TextEditingController(
       text: existing != null ? existing.quantity.toString() : '1',
@@ -367,6 +372,43 @@ class _SalesEntryFormScreenState extends State<SalesEntryFormScreen> {
     }
   }
 
+  Future<void> _pickDate() async {
+    HapticFeedback.selectionClick();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _selectedDate,
+      firstDate: DateTime(2020, 1, 1),
+      lastDate: DateTime(2100, 12, 31),
+      helpText: 'Pilih Tanggal Transaksi',
+      cancelText: 'Batal',
+      confirmText: 'Pilih',
+      builder: (ctx, child) {
+        return Theme(
+          data: Theme.of(ctx).copyWith(
+            colorScheme: const ColorScheme.light(
+              primary: AppColors.obsidian,
+              onPrimary: Colors.white,
+              surface: AppColors.card,
+              onSurface: AppColors.textPrimary,
+            ),
+          ),
+          child: child!,
+        );
+      },
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      _selectedDate = DateTime(
+        picked.year,
+        picked.month,
+        picked.day,
+        _selectedDate.hour,
+        _selectedDate.minute,
+        _selectedDate.second,
+      );
+    });
+  }
+
   Future<void> _handleSubmit() async {
     HapticFeedback.lightImpact();
     FocusScope.of(context).unfocus();
@@ -427,6 +469,7 @@ class _SalesEntryFormScreenState extends State<SalesEntryFormScreen> {
           notes: _notesController.text,
           attachmentUrl: attachmentUrl,
           attachmentName: attachmentName,
+          transactionDate: _selectedDate,
         );
       } else {
         await _historyService.createEntry(
@@ -441,6 +484,7 @@ class _SalesEntryFormScreenState extends State<SalesEntryFormScreen> {
           notes: _notesController.text,
           attachmentUrl: attachmentUrl,
           attachmentName: attachmentName,
+          transactionDate: _selectedDate,
           createdBy: widget.currentUser.id,
           createdByName: widget.currentUser.fullName,
         );
@@ -594,7 +638,9 @@ class _SalesEntryFormScreenState extends State<SalesEntryFormScreen> {
                         ),
                       ],
                     ),
-                    const SizedBox(height: 20),
+                    const SizedBox(height: 16),
+                    _buildDateSection(theme),
+                    const SizedBox(height: 16),
                     if (isOrder)
                       _buildOrderProductSection(theme)
                     else
@@ -646,6 +692,63 @@ class _SalesEntryFormScreenState extends State<SalesEntryFormScreen> {
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildDateSection(ThemeData theme) {
+    return _SectionCard(
+      title: 'Tanggal Transaksi',
+      children: [
+        InkWell(
+          onTap: _isSaving ? null : _pickDate,
+          borderRadius: BorderRadius.circular(14),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+            decoration: BoxDecoration(
+              color: AppColors.inputFill,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: AppColors.border),
+            ),
+            child: Row(
+              children: [
+                const Icon(
+                  Icons.calendar_today_rounded,
+                  size: 19,
+                  color: AppColors.obsidian,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    SalesHistoryModel.formatDisplayDate(_selectedDate),
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppColors.card,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: AppColors.border),
+                  ),
+                  child: Text(
+                    'Ubah',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: AppColors.obsidian,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
     );
   }
 

@@ -70,6 +70,7 @@ class SalesHistoryService {
     String? notes,
     String? attachmentUrl,
     String? attachmentName,
+    DateTime? transactionDate,
     required int createdBy,
     required String createdByName,
   }) async {
@@ -81,14 +82,16 @@ class SalesHistoryService {
     final cleanCustomerPhone = customerPhone?.trim();
     final cleanNotes = notes?.trim();
     final cleanUnit = unit?.trim();
+    final sqliteDate =
+        SalesHistoryModel.toSqliteUtc(transactionDate ?? DateTime.now());
 
     try {
       await _d1Service.query(
         'INSERT INTO sales_history '
         '(entry_type, product_id, product_name, product_type, quantity, unit, '
         'unit_price, total_amount, customer_name, customer_phone, notes, '
-        'attachment_url, attachment_name, created_by, created_by_name) '
-        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);',
+        'attachment_url, attachment_name, transaction_date, created_by, created_by_name) '
+        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);',
         params: [
           entryType.dbValue,
           product?.id,
@@ -107,6 +110,7 @@ class SalesHistoryService {
           cleanNotes == null || cleanNotes.isEmpty ? null : cleanNotes,
           attachmentUrl,
           attachmentName,
+          sqliteDate,
           createdBy,
           createdByName,
         ],
@@ -141,6 +145,7 @@ class SalesHistoryService {
     String? notes,
     String? attachmentUrl,
     String? attachmentName,
+    DateTime? transactionDate,
   }) async {
     if (totalAmount <= 0) {
       throw SalesHistoryException('Nominal transaksi harus lebih dari Rp 0.');
@@ -150,6 +155,10 @@ class SalesHistoryService {
     final cleanCustomerPhone = customerPhone?.trim();
     final cleanNotes = notes?.trim();
     final cleanUnit = unit?.trim();
+    final sqliteDate = transactionDate != null
+        ? SalesHistoryModel.toSqliteUtc(transactionDate)
+        : (previous.transactionDate ??
+            SalesHistoryModel.toSqliteUtc(DateTime.now()));
 
     final resolvedProductId =
         entryType.isOrder ? (product?.id ?? previous.productId) : null;
@@ -166,7 +175,7 @@ class SalesHistoryService {
         'entry_type = ?, product_id = ?, product_name = ?, product_type = ?, '
         'quantity = ?, unit = ?, unit_price = ?, total_amount = ?, '
         'customer_name = ?, customer_phone = ?, notes = ?, '
-        'attachment_url = ?, attachment_name = ?, '
+        'attachment_url = ?, attachment_name = ?, transaction_date = ?, '
         'updated_at = datetime(\'now\') '
         'WHERE id = ?;',
         params: [
@@ -187,6 +196,7 @@ class SalesHistoryService {
           cleanNotes == null || cleanNotes.isEmpty ? null : cleanNotes,
           attachmentUrl,
           attachmentName,
+          sqliteDate,
           previous.id,
         ],
       );

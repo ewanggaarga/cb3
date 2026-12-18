@@ -751,9 +751,10 @@ class _HistoryCard extends StatelessWidget {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  entry.transactionDate ?? '',
+                  entry.formattedDate,
                   style: theme.textTheme.labelSmall?.copyWith(
                     color: AppColors.textSecondary,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
               ),

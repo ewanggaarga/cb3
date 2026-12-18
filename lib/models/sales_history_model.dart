@@ -114,4 +114,58 @@ class SalesHistoryModel {
     final trimmed = value.trim();
     return trimmed.isEmpty ? null : trimmed;
   }
+
+  static const _monthsId = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'Mei',
+    'Jun',
+    'Jul',
+    'Agu',
+    'Sep',
+    'Okt',
+    'Nov',
+    'Des',
+  ];
+
+  static DateTime? parseDate(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return null;
+    final normalized = raw.trim().contains('T')
+        ? raw.trim()
+        : raw.trim().replaceFirst(' ', 'T');
+    final parsed = DateTime.tryParse(normalized);
+    if (parsed == null) return null;
+    if (!normalized.endsWith('Z') && !normalized.contains('+')) {
+      return DateTime.utc(
+        parsed.year,
+        parsed.month,
+        parsed.day,
+        parsed.hour,
+        parsed.minute,
+        parsed.second,
+      ).toLocal();
+    }
+    return parsed.toLocal();
+  }
+
+  static String toSqliteUtc(DateTime localDateTime) {
+    final u = localDateTime.toUtc();
+    String two(int n) => n.toString().padLeft(2, '0');
+    return '${u.year}-${two(u.month)}-${two(u.day)} '
+        '${two(u.hour)}:${two(u.minute)}:${two(u.second)}';
+  }
+
+  static String formatDisplayDate(DateTime dt) {
+    final local = dt.toLocal();
+    return '${local.day.toString().padLeft(2, '0')} '
+        '${_monthsId[local.month - 1]} ${local.year}';
+  }
+
+  String get formattedDate {
+    final parsed = parseDate(transactionDate ?? createdAt);
+    if (parsed == null) return transactionDate ?? '';
+    return formatDisplayDate(parsed);
+  }
 }

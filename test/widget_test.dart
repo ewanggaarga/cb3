@@ -330,10 +330,11 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Edit Riwayat'), findsOneWidget);
+      expect(find.text('Tanggal Transaksi'), findsOneWidget);
       expect(find.text('Budi Santoso'), findsOneWidget);
       expect(find.text('Simpan Perubahan'), findsOneWidget);
 
-      await tester.drag(find.byType(ListView), const Offset(0, -500));
+      await tester.drag(find.byType(ListView), const Offset(0, -650));
       await tester.pumpAndSettle();
       expect(find.text('bukti_budi.jpg'), findsOneWidget);
     });
