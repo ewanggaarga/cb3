@@ -65,6 +65,10 @@ class _SalesEntryFormScreenState extends State<SalesEntryFormScreen> {
   bool _loadingProducts = true;
   ProductModel? _selectedProduct;
 
+  List<CustomerSuggestion> _customerSuggestions = const [];
+  bool _loadingCustomers = false;
+  CustomerSuggestion? _selectedCustomerSuggestion;
+
   late final TextEditingController _quantityController;
   late final TextEditingController _unitController;
   late final TextEditingController _unitPriceController;
@@ -168,6 +172,9 @@ class _SalesEntryFormScreenState extends State<SalesEntryFormScreen> {
         _products = active;
         _selectedProduct = matched;
       });
+      if (matched != null) {
+        await _loadCustomerSuggestions(matched);
+      }
     } catch (_) {
       // Tetap bisa buka form meski gagal memuat daftar produk
     } finally {
@@ -175,6 +182,92 @@ class _SalesEntryFormScreenState extends State<SalesEntryFormScreen> {
         setState(() => _loadingProducts = false);
       }
     }
+  }
+
+  Future<void> _loadCustomerSuggestions(ProductModel product) async {
+    setState(() {
+      _loadingCustomers = true;
+      _customerSuggestions = const [];
+    });
+    try {
+      final suggestions =
+          await _historyService.getCustomerSuggestionsByProduct(
+        productId: product.id,
+        productName: product.name,
+      );
+      if (!mounted) return;
+      if (_selectedProduct?.id == product.id &&
+          _selectedProduct?.name == product.name) {
+        setState(() {
+          _customerSuggestions = suggestions;
+        });
+      }
+    } catch (_) {
+      // Abaikan jika gagal memuat saran customer, user tetap bisa input manual
+    } finally {
+      if (mounted) {
+        setState(() => _loadingCustomers = false);
+      }
+    }
+  }
+
+  void _applyCustomerSuggestion(CustomerSuggestion customer) {
+    HapticFeedback.selectionClick();
+    setState(() {
+      _selectedCustomerSuggestion = customer;
+      _customerNameController.text = customer.name;
+      _customerPhoneController.text = customer.phone ?? '';
+    });
+  }
+
+  void _switchToNewCustomer() {
+    HapticFeedback.selectionClick();
+    setState(() {
+      _selectedCustomerSuggestion = null;
+      _customerNameController.clear();
+      _customerPhoneController.clear();
+    });
+  }
+
+  Future<void> _openCustomerPicker() async {
+    if (_selectedProduct == null) return;
+    HapticFeedback.selectionClick();
+    final result = await showModalBottomSheet<_CustomerPickerResult>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppColors.card,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (_) => _CustomerPickerSheet(
+        productName: _selectedProduct!.name,
+        customers: _customerSuggestions,
+      ),
+    );
+    if (result == null || !mounted) return;
+    if (result.isNewCustomer) {
+      _switchToNewCustomer();
+    } else if (result.customer != null) {
+      _applyCustomerSuggestion(result.customer!);
+    }
+  }
+
+  List<CustomerSuggestion> get _inlineCustomerMatches {
+    if (_customerSuggestions.isEmpty) return const [];
+    final nameQuery = _customerNameController.text.trim().toLowerCase();
+    final phoneQuery = _customerPhoneController.text.trim().toLowerCase();
+    if (nameQuery.isEmpty && phoneQuery.isEmpty) return const [];
+
+    return _customerSuggestions.where((c) {
+      final exactSame = c.name.toLowerCase() == nameQuery &&
+          (c.phone ?? '').toLowerCase() == phoneQuery;
+      if (exactSame) return false;
+      final matchName =
+          nameQuery.isNotEmpty && c.name.toLowerCase().contains(nameQuery);
+      final matchPhone = phoneQuery.isNotEmpty &&
+          (c.phone ?? '').toLowerCase().contains(phoneQuery);
+      return matchName || matchPhone;
+    }).take(3).toList(growable: false);
   }
 
   int get _computedOrderTotal {
@@ -186,6 +279,7 @@ class _SalesEntryFormScreenState extends State<SalesEntryFormScreen> {
   void _onSelectProduct(ProductModel product) {
     setState(() {
       _selectedProduct = product;
+      _selectedCustomerSuggestion = null;
       _quantityController.text = '1';
       if (product.type.isGoods) {
         _unitPriceController.text = product.price.toString();
@@ -195,6 +289,7 @@ class _SalesEntryFormScreenState extends State<SalesEntryFormScreen> {
         _unitController.text = product.unit;
       }
     });
+    _loadCustomerSuggestions(product);
   }
 
   Future<void> _openProductPicker() async {
@@ -999,10 +1094,16 @@ class _SalesEntryFormScreenState extends State<SalesEntryFormScreen> {
   }
 
   Widget _buildCustomerAndNotesSection(ThemeData theme, bool isOrder) {
+    final inlineMatches = isOrder ? _inlineCustomerMatches : const <CustomerSuggestion>[];
+
     return _SectionCard(
       title:
           isOrder ? 'Data Customer & Keterangan' : 'Pihak Terkait & Keterangan',
       children: [
+        if (isOrder) ...[
+          _buildCustomerAutofillBar(theme),
+          const SizedBox(height: 14),
+        ],
         _FieldLabel(isOrder ? 'Nama Customer *' : 'Nama / Sumber (Opsional)'),
         const SizedBox(height: 8),
         TextFormField(
@@ -1010,6 +1111,17 @@ class _SalesEntryFormScreenState extends State<SalesEntryFormScreen> {
           enabled: !_isSaving,
           textCapitalization: TextCapitalization.words,
           textInputAction: TextInputAction.next,
+          onChanged: (_) {
+            if (isOrder) {
+              setState(() {
+                if (_selectedCustomerSuggestion != null &&
+                    _customerNameController.text.trim() !=
+                        _selectedCustomerSuggestion!.name) {
+                  _selectedCustomerSuggestion = null;
+                }
+              });
+            }
+          },
           decoration: InputDecoration(
             hintText: isOrder
                 ? 'Masukkan nama customer'
@@ -1035,6 +1147,17 @@ class _SalesEntryFormScreenState extends State<SalesEntryFormScreen> {
           enabled: !_isSaving,
           keyboardType: TextInputType.phone,
           textInputAction: TextInputAction.next,
+          onChanged: (_) {
+            if (isOrder) {
+              setState(() {
+                if (_selectedCustomerSuggestion != null &&
+                    _customerPhoneController.text.trim() !=
+                        (_selectedCustomerSuggestion!.phone ?? '')) {
+                  _selectedCustomerSuggestion = null;
+                }
+              });
+            }
+          },
           decoration: const InputDecoration(
             hintText: 'Contoh: 081234567890',
             prefixIcon: Icon(
@@ -1044,6 +1167,60 @@ class _SalesEntryFormScreenState extends State<SalesEntryFormScreen> {
             ),
           ),
         ),
+        if (inlineMatches.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          Text(
+            'Saran Auto-Fill (ketuk untuk isi Nama & No HP):',
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: AppColors.textSecondary,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: inlineMatches.map((c) {
+              return InkWell(
+                onTap: _isSaving ? null : () => _applyCustomerSuggestion(c),
+                borderRadius: BorderRadius.circular(10),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 7,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppColors.inputFill,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: AppColors.obsidian),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.auto_awesome_rounded,
+                        size: 13,
+                        color: AppColors.obsidian,
+                      ),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          c.phone != null ? '${c.name} • ${c.phone}' : c.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: AppColors.textPrimary,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+        ],
         const SizedBox(height: 14),
         const _FieldLabel('Keterangan'),
         const SizedBox(height: 8),
@@ -1057,6 +1234,188 @@ class _SalesEntryFormScreenState extends State<SalesEntryFormScreen> {
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildCustomerAutofillBar(ThemeData theme) {
+    final selectedProduct = _selectedProduct;
+    if (selectedProduct == null) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: AppColors.inputFill,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: AppColors.border),
+        ),
+        child: Row(
+          children: [
+            const Icon(
+              Icons.history_rounded,
+              size: 17,
+              color: AppColors.textSecondary,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Pilih Master Barang / Layanan dulu untuk mengaktifkan auto-fill customer.',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: AppColors.textSecondary,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final isUsingAutofill = _selectedCustomerSuggestion != null;
+
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppColors.inputFill,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: isUsingAutofill ? AppColors.obsidian : AppColors.border,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.people_alt_outlined,
+                size: 16,
+                color: AppColors.obsidian,
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  'Auto-Fill Customer • ${selectedProduct.name}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+              ),
+              if (_loadingCustomers)
+                const SizedBox(
+                  width: 14,
+                  height: 14,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: AppColors.obsidian,
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: InkWell(
+                  onTap: (_isSaving || _loadingCustomers)
+                      ? null
+                      : _openCustomerPicker,
+                  borderRadius: BorderRadius.circular(10),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 9,
+                    ),
+                    decoration: BoxDecoration(
+                      color: isUsingAutofill
+                          ? AppColors.obsidian
+                          : AppColors.card,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: isUsingAutofill
+                            ? AppColors.obsidian
+                            : AppColors.border,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          Icons.history_rounded,
+                          size: 15,
+                          color: isUsingAutofill
+                              ? Colors.white
+                              : AppColors.obsidian,
+                        ),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            _loadingCustomers
+                                ? 'Memuat...'
+                                : 'Customer Lama (${_customerSuggestions.length})',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: isUsingAutofill
+                                  ? Colors.white
+                                  : AppColors.textPrimary,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              InkWell(
+                onTap: _isSaving ? null : _switchToNewCustomer,
+                borderRadius: BorderRadius.circular(10),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 9,
+                  ),
+                  decoration: BoxDecoration(
+                    color: !isUsingAutofill
+                        ? AppColors.obsidian
+                        : AppColors.card,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: !isUsingAutofill
+                          ? AppColors.obsidian
+                          : AppColors.border,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.person_add_alt_1_rounded,
+                        size: 15,
+                        color: !isUsingAutofill
+                            ? Colors.white
+                            : AppColors.obsidian,
+                      ),
+                      const SizedBox(width: 5),
+                      Text(
+                        'Baru',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: !isUsingAutofill
+                              ? Colors.white
+                              : AppColors.textPrimary,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 
@@ -1534,6 +1893,208 @@ class _FieldLabel extends StatelessWidget {
             fontWeight: FontWeight.w600,
             color: AppColors.textPrimary,
           ),
+    );
+  }
+}
+
+class _CustomerPickerResult {
+  const _CustomerPickerResult.selected(this.customer) : isNewCustomer = false;
+  const _CustomerPickerResult.newCustomer()
+      : customer = null,
+        isNewCustomer = true;
+
+  final CustomerSuggestion? customer;
+  final bool isNewCustomer;
+}
+
+class _CustomerPickerSheet extends StatefulWidget {
+  const _CustomerPickerSheet({
+    required this.productName,
+    required this.customers,
+  });
+
+  final String productName;
+  final List<CustomerSuggestion> customers;
+
+  @override
+  State<_CustomerPickerSheet> createState() => _CustomerPickerSheetState();
+}
+
+class _CustomerPickerSheetState extends State<_CustomerPickerSheet> {
+  String _query = '';
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final filtered = widget.customers.where((c) {
+      if (_query.isEmpty) return true;
+      final q = _query.toLowerCase();
+      return c.name.toLowerCase().contains(q) ||
+          (c.phone ?? '').toLowerCase().contains(q);
+    }).toList(growable: false);
+
+    return DraggableScrollableSheet(
+      initialChildSize: 0.72,
+      minChildSize: 0.45,
+      maxChildSize: 0.92,
+      expand: false,
+      builder: (_, scrollController) {
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(20, 14, 20, 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: AppColors.border,
+                    borderRadius: BorderRadius.circular(100),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Auto-Fill Customer',
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        Text(
+                          'Riwayat customer untuk ${widget.productName}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  TextButton.icon(
+                    onPressed: () => Navigator.of(context)
+                        .pop(const _CustomerPickerResult.newCustomer()),
+                    icon: const Icon(Icons.person_add_alt_1_rounded, size: 17),
+                    label: const Text(
+                      'Customer Baru',
+                      style: TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                onChanged: (v) => setState(() => _query = v.trim()),
+                decoration: const InputDecoration(
+                  hintText: 'Cari nama atau no HP customer...',
+                  prefixIcon: Icon(Icons.search_rounded),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Expanded(
+                child: filtered.isEmpty
+                    ? Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              Icons.people_outline_rounded,
+                              size: 40,
+                              color: AppColors.textSecondary,
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              widget.customers.isEmpty
+                                  ? 'Belum ada riwayat customer untuk produk ini.'
+                                  : 'Customer tidak ditemukan.',
+                              textAlign: TextAlign.center,
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                color: AppColors.textSecondary,
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            OutlinedButton.icon(
+                              onPressed: () => Navigator.of(context).pop(
+                                const _CustomerPickerResult.newCustomer(),
+                              ),
+                              icon: const Icon(
+                                Icons.person_add_alt_1_rounded,
+                                size: 18,
+                              ),
+                              label: const Text('Input Customer Baru'),
+                            ),
+                          ],
+                        ),
+                      )
+                    : ListView.separated(
+                        controller: scrollController,
+                        itemCount: filtered.length,
+                        separatorBuilder: (_, __) => const Divider(height: 1),
+                        itemBuilder: (_, index) {
+                          final c = filtered[index];
+                          return ListTile(
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 4,
+                              vertical: 4,
+                            ),
+                            leading: CircleAvatar(
+                              backgroundColor: AppColors.obsidian,
+                              child: Text(
+                                c.name.isNotEmpty
+                                    ? c.name[0].toUpperCase()
+                                    : 'C',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                            title: Text(
+                              c.name,
+                              style: theme.textTheme.titleSmall?.copyWith(
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            subtitle: Text(
+                              c.phone ?? 'Tanpa nomor HP',
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: AppColors.textSecondary,
+                              ),
+                            ),
+                            trailing: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: AppColors.inputFill,
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Text(
+                                '${c.orderCount}x order',
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.obsidian,
+                                ),
+                              ),
+                            ),
+                            onTap: () => Navigator.of(context)
+                                .pop(_CustomerPickerResult.selected(c)),
+                          );
+                        },
+                      ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }

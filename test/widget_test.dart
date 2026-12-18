@@ -148,6 +148,15 @@ void main() {
       expect(wd.entryType, HistoryEntryType.withdrawal);
       expect(wd.entryType.isWithdrawal, isTrue);
       expect(wd.hasAttachment, isFalse);
+
+      final suggestion = CustomerSuggestion.fromMap({
+        'customer_name': '  Budi Santoso ',
+        'customer_phone': '081234567890',
+        'order_count': 3,
+      });
+      expect(suggestion.name, 'Budi Santoso');
+      expect(suggestion.phone, '081234567890');
+      expect(suggestion.orderCount, 3);
     });
   });
 
@@ -331,10 +340,11 @@ void main() {
 
       expect(find.text('Edit Riwayat'), findsOneWidget);
       expect(find.text('Tanggal Transaksi'), findsOneWidget);
+      expect(find.text('Auto-Fill Customer • Jasa Desain'), findsOneWidget);
       expect(find.text('Budi Santoso'), findsOneWidget);
       expect(find.text('Simpan Perubahan'), findsOneWidget);
 
-      await tester.drag(find.byType(ListView), const Offset(0, -650));
+      await tester.drag(find.byType(ListView), const Offset(0, -750));
       await tester.pumpAndSettle();
       expect(find.text('bukti_budi.jpg'), findsOneWidget);
     });

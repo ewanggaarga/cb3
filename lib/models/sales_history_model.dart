@@ -169,3 +169,27 @@ class SalesHistoryModel {
     return formatDisplayDate(parsed);
   }
 }
+
+class CustomerSuggestion {
+  const CustomerSuggestion({
+    required this.name,
+    this.phone,
+    this.orderCount = 1,
+    this.lastOrderDate,
+  });
+
+  final String name;
+  final String? phone;
+  final int orderCount;
+  final String? lastOrderDate;
+
+  factory CustomerSuggestion.fromMap(Map<String, dynamic> map) {
+    final rawPhone = (map['customer_phone'] as String?)?.trim();
+    return CustomerSuggestion(
+      name: ((map['customer_name'] as String?) ?? '').trim(),
+      phone: rawPhone == null || rawPhone.isEmpty ? null : rawPhone,
+      orderCount: (map['order_count'] as num?)?.toInt() ?? 1,
+      lastOrderDate: (map['last_order_date'] as String?)?.trim(),
+    );
+  }
+}

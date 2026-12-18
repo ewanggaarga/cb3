@@ -58,6 +58,47 @@ class SalesHistoryService {
     }
   }
 
+  /// Mengambil daftar customer unik dari riwayat order sebelumnya
+  /// berdasarkan Master Barang / Layanan yang dipilih untuk auto-fill.
+  Future<List<CustomerSuggestion>> getCustomerSuggestionsByProduct({
+    int? productId,
+    String? productName,
+  }) async {
+    final hasId = productId != null && productId > 0;
+    final cleanName = productName?.trim() ?? '';
+    if (!hasId && cleanName.isEmpty) {
+      return const [];
+    }
+
+    final whereProduct = hasId
+        ? '(product_id = ? OR (product_id IS NULL AND LOWER(TRIM(COALESCE(product_name, \'\'))) = LOWER(TRIM(?))))'
+        : 'LOWER(TRIM(COALESCE(product_name, \'\'))) = LOWER(TRIM(?))';
+    final params = hasId ? <Object?>[productId, cleanName] : <Object?>[cleanName];
+
+    final sql =
+        'SELECT MAX(TRIM(customer_name)) AS customer_name, '
+        'NULLIF(TRIM(COALESCE(customer_phone, \'\')), \'\') AS customer_phone, '
+        'COUNT(*) AS order_count, '
+        'MAX(transaction_date) AS last_order_date '
+        'FROM sales_history '
+        'WHERE entry_type = \'order\' '
+        'AND TRIM(COALESCE(customer_name, \'\')) != \'\' '
+        'AND $whereProduct '
+        'GROUP BY LOWER(TRIM(customer_name)), TRIM(COALESCE(customer_phone, \'\')) '
+        'ORDER BY last_order_date DESC, order_count DESC '
+        'LIMIT 50;';
+
+    try {
+      final rows = await _d1Service.query(sql, params: params);
+      return rows
+          .map(CustomerSuggestion.fromMap)
+          .where((c) => c.name.isNotEmpty)
+          .toList(growable: false);
+    } on D1Exception catch (e) {
+      throw SalesHistoryException(e.message);
+    }
+  }
+
   Future<void> createEntry({
     required HistoryEntryType entryType,
     ProductModel? product,
