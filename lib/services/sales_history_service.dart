@@ -58,6 +58,7 @@ class SalesHistoryService {
         's.quantity, s.unit, s.unit_price, s.total_amount, s.customer_name, '
         's.customer_phone, s.notes, s.attachment_url, s.attachment_name, '
         's.referral_commission_percent, s.referral_commission_amount, '
+        's.referral_payout_status, s.referral_paid_at, s.referral_paid_by_name, '
         's.created_by, COALESCE(s.created_by_name, u.full_name) AS created_by_name, '
         'COALESCE(u.role, s.created_by_role) AS created_by_role, '
         's.transaction_date, s.created_at '
@@ -326,6 +327,39 @@ class SalesHistoryService {
           params: [resolvedQty, resolvedProductId],
         );
       }
+    } on ApiException catch (e) {
+      throw SalesHistoryException(e.message);
+    }
+  }
+
+  Future<void> updateReferralPayoutStatus({
+    required List<int> entryIds,
+    required ReferralPayoutStatus status,
+    required String updatedByName,
+  }) async {
+    if (entryIds.isEmpty) return;
+
+    final placeholders = List.filled(entryIds.length, '?').join(', ');
+    final sql = status.isPaid
+        ? 'UPDATE sales_history SET '
+            'referral_payout_status = ?, '
+            'referral_paid_at = UTC_TIMESTAMP(), '
+            'referral_paid_by_name = ?, '
+            'updated_at = UTC_TIMESTAMP() '
+            'WHERE id IN ($placeholders);'
+        : 'UPDATE sales_history SET '
+            'referral_payout_status = ?, '
+            'referral_paid_at = NULL, '
+            'referral_paid_by_name = NULL, '
+            'updated_at = UTC_TIMESTAMP() '
+            'WHERE id IN ($placeholders);';
+
+    final params = status.isPaid
+        ? <Object?>[status.dbValue, updatedByName, ...entryIds]
+        : <Object?>[status.dbValue, ...entryIds];
+
+    try {
+      await _apiService.query(sql, params: params);
     } on ApiException catch (e) {
       throw SalesHistoryException(e.message);
     }

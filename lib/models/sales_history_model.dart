@@ -36,6 +36,31 @@ enum HistoryEntryType {
   bool get isWithdrawal => this == HistoryEntryType.withdrawal;
 }
 
+enum ReferralPayoutStatus {
+  unpaid,
+  paid;
+
+  static ReferralPayoutStatus fromString(String? value) {
+    return switch ((value ?? '').toLowerCase().trim()) {
+      'paid' => ReferralPayoutStatus.paid,
+      _ => ReferralPayoutStatus.unpaid,
+    };
+  }
+
+  String get dbValue => switch (this) {
+        ReferralPayoutStatus.unpaid => 'unpaid',
+        ReferralPayoutStatus.paid => 'paid',
+      };
+
+  String get label => switch (this) {
+        ReferralPayoutStatus.unpaid => 'Belum Dibayar',
+        ReferralPayoutStatus.paid => 'Sudah Dibayar',
+      };
+
+  bool get isPaid => this == ReferralPayoutStatus.paid;
+  bool get isUnpaid => this == ReferralPayoutStatus.unpaid;
+}
+
 class SalesHistoryModel {
   const SalesHistoryModel({
     required this.id,
@@ -54,6 +79,9 @@ class SalesHistoryModel {
     this.attachmentName,
     this.referralCommissionPercent = 0,
     this.referralCommissionAmount = 0,
+    this.referralPayoutStatus = ReferralPayoutStatus.unpaid,
+    this.referralPaidAt,
+    this.referralPaidByName,
     required this.createdBy,
     this.createdByName,
     this.createdByRole,
@@ -77,6 +105,9 @@ class SalesHistoryModel {
   final String? attachmentName;
   final double referralCommissionPercent;
   final int referralCommissionAmount;
+  final ReferralPayoutStatus referralPayoutStatus;
+  final String? referralPaidAt;
+  final String? referralPaidByName;
   final int createdBy;
   final String? createdByName;
   final String? createdByRole;
@@ -88,6 +119,14 @@ class SalesHistoryModel {
 
   bool get isReferralEntry =>
       (createdByRole ?? '').toLowerCase().trim() == 'referral';
+
+  bool get isReferralPaid => referralPayoutStatus.isPaid;
+
+  String? get formattedPaidAt {
+    final parsed = parseDate(referralPaidAt);
+    if (parsed == null) return null;
+    return formatDisplayDate(parsed);
+  }
 
   factory SalesHistoryModel.fromMap(Map<String, dynamic> map) {
     final rawProductType = map['product_type']?.toString();
@@ -115,6 +154,12 @@ class SalesHistoryModel {
       referralCommissionPercent:
           _parseDouble(map['referral_commission_percent']),
       referralCommissionAmount: _parseInt(map['referral_commission_amount']),
+      referralPayoutStatus: ReferralPayoutStatus.fromString(
+        map['referral_payout_status']?.toString(),
+      ),
+      referralPaidAt: _cleanNullable(map['referral_paid_at']?.toString()),
+      referralPaidByName:
+          _cleanNullable(map['referral_paid_by_name']?.toString()),
       createdBy: _parseInt(map['created_by']),
       createdByName: _cleanNullable(map['created_by_name']?.toString()),
       createdByRole: _cleanNullable(map['created_by_role']?.toString()),

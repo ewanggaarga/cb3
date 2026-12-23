@@ -105,6 +105,14 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
       .where((e) => e.entryType == HistoryEntryType.order)
       .fold(0, (sum, e) => sum + e.referralCommissionAmount);
 
+  int get _unpaidReferralCommission => _entries
+      .where((e) => e.entryType == HistoryEntryType.order && !e.isReferralPaid)
+      .fold(0, (sum, e) => sum + e.referralCommissionAmount);
+
+  int get _paidReferralCommission => _entries
+      .where((e) => e.entryType == HistoryEntryType.order && e.isReferralPaid)
+      .fold(0, (sum, e) => sum + e.referralCommissionAmount);
+
   Future<void> _openForm({SalesHistoryModel? entry}) async {
     HapticFeedback.lightImpact();
     final saved = await Navigator.of(context).push<bool>(
@@ -429,15 +437,26 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
                           children: [
                             Expanded(
                               child: _MiniSummaryTile(
-                                label: 'Omzet Closing Anda',
-                                value: ProductModel.formatRupiah(_totalOrder),
+                                label: 'Belum Dibayar',
+                                value: ProductModel.formatRupiah(
+                                  _unpaidReferralCommission,
+                                ),
                               ),
                             ),
                             const SizedBox(width: 8),
                             Expanded(
                               child: _MiniSummaryTile(
-                                label: 'Total Closing',
-                                value: '${_entries.length} transaksi',
+                                label: 'Sudah Dibayar',
+                                value: ProductModel.formatRupiah(
+                                  _paidReferralCommission,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: _MiniSummaryTile(
+                                label: 'Closing',
+                                value: '${_entries.length}',
                               ),
                             ),
                           ],
@@ -902,20 +921,52 @@ class _HistoryCard extends StatelessWidget {
           ],
           if (entry.isReferralEntry && entry.entryType.isOrder) ...[
             const SizedBox(height: 8),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              decoration: BoxDecoration(
-                color: const Color(0xFFF0FDF4),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Text(
-                'Komisi Referral (${ProductModel.formatPercent(entry.referralCommissionPercent)}): '
-                '${ProductModel.formatRupiah(entry.referralCommissionAmount)}',
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: AppColors.success,
-                  fontWeight: FontWeight.w700,
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF0FDF4),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    'Komisi (${ProductModel.formatPercent(entry.referralCommissionPercent)}): '
+                    '${ProductModel.formatRupiah(entry.referralCommissionAmount)}',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: AppColors.success,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
                 ),
-              ),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: entry.isReferralPaid
+                        ? const Color(0xFFF0FDF4)
+                        : const Color(0xFFFFFBEB),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                      color: entry.isReferralPaid
+                          ? const Color(0xFFBBF7D0)
+                          : const Color(0xFFFDE68A),
+                    ),
+                  ),
+                  child: Text(
+                    entry.isReferralPaid ? 'SUDAH DIBAYAR' : 'BELUM DIBAYAR',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: entry.isReferralPaid
+                          ? AppColors.success
+                          : const Color(0xFFB45309),
+                      fontWeight: FontWeight.w800,
+                      fontSize: 10,
+                    ),
+                  ),
+                ),
+              ],
             ),
           ],
           const SizedBox(height: 10),

@@ -183,7 +183,7 @@ class HomeScreen extends StatelessWidget {
                 HapticFeedback.lightImpact();
                 Navigator.of(context).push(
                   MaterialPageRoute(
-                    builder: (_) => const ReferralMonitoringScreen(),
+                    builder: (_) => ReferralMonitoringScreen(currentUser: user),
                   ),
                 );
               },
@@ -266,7 +266,7 @@ class HomeScreen extends StatelessWidget {
                     HapticFeedback.lightImpact();
                     Navigator.of(context).push(
                       MaterialPageRoute(
-                        builder: (_) => const ReferralMonitoringScreen(),
+                        builder: (_) => ReferralMonitoringScreen(currentUser: user),
                       ),
                     );
                   },

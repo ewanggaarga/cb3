@@ -19,6 +19,9 @@ class ReferralUserSummary {
     required this.orderCount,
     required this.totalRevenue,
     required this.totalCommission,
+    required this.unpaidCommission,
+    required this.paidCommission,
+    required this.unpaidCount,
   });
 
   final int userId;
@@ -28,16 +31,21 @@ class ReferralUserSummary {
   final int orderCount;
   final int totalRevenue;
   final int totalCommission;
+  final int unpaidCommission;
+  final int paidCommission;
+  final int unpaidCount;
 }
 
 class ReferralMonitoringScreen extends StatefulWidget {
   const ReferralMonitoringScreen({
     super.key,
+    required this.currentUser,
     SalesHistoryService? historyService,
     UserService? userService,
   })  : _historyService = historyService,
         _userService = userService;
 
+  final UserModel currentUser;
   final SalesHistoryService? _historyService;
   final UserService? _userService;
 
@@ -54,8 +62,12 @@ class _ReferralMonitoringScreenState extends State<ReferralMonitoringScreen> {
   List<UserModel> _referralUsers = const [];
   List<SalesHistoryModel> _allReferralEntries = const [];
   AnalyticsPeriod _selectedPeriod = AnalyticsPeriod.all;
+  ReferralPayoutStatus? _payoutFilter;
   int? _selectedReferralUserId;
   String _searchQuery = '';
+
+  final Set<int> _selectedEntryIds = <int>{};
+  bool _isUpdatingPayout = false;
   bool _isLoading = true;
   String? _errorMessage;
 
@@ -88,9 +100,12 @@ class _ReferralMonitoringScreenState extends State<ReferralMonitoringScreen> {
         ),
       ]);
       if (!mounted) return;
+      final loadedEntries = results[1] as List<SalesHistoryModel>;
+      final validIds = loadedEntries.map((e) => e.id).toSet();
       setState(() {
         _referralUsers = results[0] as List<UserModel>;
-        _allReferralEntries = results[1] as List<SalesHistoryModel>;
+        _allReferralEntries = loadedEntries;
+        _selectedEntryIds.removeWhere((id) => !validIds.contains(id));
       });
     } catch (e) {
       if (!mounted) return;
@@ -136,43 +151,67 @@ class _ReferralMonitoringScreenState extends State<ReferralMonitoringScreen> {
     final summaries = <ReferralUserSummary>[];
     final seenIds = <int>{};
 
+    ReferralUserSummary buildSummary({
+      required int userId,
+      required String fullName,
+      required String username,
+      required bool isActive,
+      required List<SalesHistoryModel> list,
+    }) {
+      var unpaidComm = 0;
+      var paidComm = 0;
+      var unpaidCnt = 0;
+      for (final e in list) {
+        if (e.isReferralPaid) {
+          paidComm += e.referralCommissionAmount;
+        } else {
+          unpaidComm += e.referralCommissionAmount;
+          unpaidCnt += 1;
+        }
+      }
+      return ReferralUserSummary(
+        userId: userId,
+        fullName: fullName,
+        username: username,
+        isActive: isActive,
+        orderCount: list.length,
+        totalRevenue: list.fold(0, (s, e) => s + e.totalAmount),
+        totalCommission: unpaidComm + paidComm,
+        unpaidCommission: unpaidComm,
+        paidCommission: paidComm,
+        unpaidCount: unpaidCnt,
+      );
+    }
+
     for (final u in _referralUsers) {
       seenIds.add(u.id);
-      final list = byUser[u.id] ?? const <SalesHistoryModel>[];
       summaries.add(
-        ReferralUserSummary(
+        buildSummary(
           userId: u.id,
           fullName: u.fullName,
           username: u.username,
           isActive: u.isActive,
-          orderCount: list.length,
-          totalRevenue: list.fold(0, (s, e) => s + e.totalAmount),
-          totalCommission:
-              list.fold(0, (s, e) => s + e.referralCommissionAmount),
+          list: byUser[u.id] ?? const <SalesHistoryModel>[],
         ),
       );
     }
 
-    // Sertakan jika ada transaksi referral dari user yang sudah dihapus/berubah
     for (final entry in byUser.entries) {
       if (seenIds.contains(entry.key)) continue;
       final list = entry.value;
       final first = list.first;
       summaries.add(
-        ReferralUserSummary(
+        buildSummary(
           userId: entry.key,
           fullName: first.createdByName ?? 'Referral #${entry.key}',
           username: 'user_${entry.key}',
           isActive: false,
-          orderCount: list.length,
-          totalRevenue: list.fold(0, (s, e) => s + e.totalAmount),
-          totalCommission:
-              list.fold(0, (s, e) => s + e.referralCommissionAmount),
+          list: list,
         ),
       );
     }
 
-    summaries.sort((a, b) => b.totalRevenue.compareTo(a.totalRevenue));
+    summaries.sort((a, b) => b.unpaidCommission.compareTo(a.unpaidCommission));
     return summaries;
   }
 
@@ -180,6 +219,9 @@ class _ReferralMonitoringScreenState extends State<ReferralMonitoringScreen> {
     return _periodEntries.where((e) {
       if (_selectedReferralUserId != null &&
           e.createdBy != _selectedReferralUserId) {
+        return false;
+      }
+      if (_payoutFilter != null && e.referralPayoutStatus != _payoutFilter) {
         return false;
       }
       if (_searchQuery.isNotEmpty) {
@@ -191,6 +233,182 @@ class _ReferralMonitoringScreenState extends State<ReferralMonitoringScreen> {
       }
       return true;
     }).toList(growable: false);
+  }
+
+  int get _selectedCommissionTotal {
+    var total = 0;
+    for (final e in _allReferralEntries) {
+      if (_selectedEntryIds.contains(e.id)) {
+        total += e.referralCommissionAmount;
+      }
+    }
+    return total;
+  }
+
+  void _toggleSelection(int id) {
+    HapticFeedback.selectionClick();
+    setState(() {
+      if (_selectedEntryIds.contains(id)) {
+        _selectedEntryIds.remove(id);
+      } else {
+        _selectedEntryIds.add(id);
+      }
+    });
+  }
+
+  void _selectAllVisibleUnpaid(List<SalesHistoryModel> visible) {
+    HapticFeedback.selectionClick();
+    final unpaidIds =
+        visible.where((e) => !e.isReferralPaid).map((e) => e.id).toSet();
+    setState(() {
+      if (unpaidIds.isNotEmpty &&
+          unpaidIds.every(_selectedEntryIds.contains)) {
+        _selectedEntryIds.removeAll(unpaidIds);
+      } else {
+        _selectedEntryIds.addAll(unpaidIds);
+      }
+    });
+  }
+
+  Future<void> _updatePayoutStatus({
+    required List<int> ids,
+    required ReferralPayoutStatus targetStatus,
+  }) async {
+    if (ids.isEmpty || _isUpdatingPayout) return;
+    HapticFeedback.lightImpact();
+
+    final selectedCommission = _allReferralEntries
+        .where((e) => ids.contains(e.id))
+        .fold<int>(0, (sum, e) => sum + e.referralCommissionAmount);
+
+    final confirmed = await showModalBottomSheet<bool>(
+      context: context,
+      backgroundColor: AppColors.card,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) {
+        final theme = Theme.of(ctx);
+        final isMarkingPaid = targetStatus.isPaid;
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: AppColors.border,
+                      borderRadius: BorderRadius.circular(100),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 18),
+                Text(
+                  isMarkingPaid
+                      ? 'Tandai Sudah Dibayar?'
+                      : 'Kembalikan ke Belum Dibayar?',
+                  style: theme.textTheme.titleLarge?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  isMarkingPaid
+                      ? '${ids.length} transaksi closing referral dengan total komisi '
+                          '${ProductModel.formatRupiah(selectedCommission)} akan ditandai SUDAH DIBAYAR oleh ${widget.currentUser.fullName}.'
+                      : '${ids.length} transaksi closing referral akan dikembalikan statusnya menjadi BELUM DIBAYAR.',
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: AppColors.textSecondary,
+                    height: 1.45,
+                  ),
+                ),
+                const SizedBox(height: 22),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () => Navigator.of(ctx).pop(false),
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size.fromHeight(48),
+                          foregroundColor: AppColors.textPrimary,
+                          side: const BorderSide(color: AppColors.border),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        child: const Text('Batal'),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: FilledButton(
+                        onPressed: () => Navigator.of(ctx).pop(true),
+                        style: FilledButton.styleFrom(
+                          minimumSize: const Size.fromHeight(48),
+                          backgroundColor: isMarkingPaid
+                              ? AppColors.success
+                              : AppColors.obsidian,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        child: Text(
+                          isMarkingPaid ? 'Ya, Sudah Bayar' : 'Ya, Belum Bayar',
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+
+    if (confirmed != true) return;
+
+    setState(() => _isUpdatingPayout = true);
+    try {
+      await _historyService.updateReferralPayoutStatus(
+        entryIds: ids,
+        status: targetStatus,
+        updatedByName: widget.currentUser.fullName,
+      );
+      _selectedEntryIds.removeAll(ids);
+      await _loadData();
+      if (!mounted) return;
+      HapticFeedback.mediumImpact();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: AppColors.obsidian,
+          content: Text(
+            targetStatus.isPaid
+                ? '${ids.length} closing ditandai SUDAH DIBAYAR.'
+                : '${ids.length} closing dikembalikan ke BELUM DIBAYAR.',
+          ),
+        ),
+      );
+    } on SalesHistoryException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: AppColors.danger,
+          content: Text(e.message),
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _isUpdatingPayout = false);
+      }
+    }
   }
 
   Future<void> _openAttachment(String url) async {
@@ -274,8 +492,12 @@ class _ReferralMonitoringScreenState extends State<ReferralMonitoringScreen> {
     final theme = Theme.of(context);
     final entries = _periodEntries;
     final totalRevenue = entries.fold<int>(0, (s, e) => s + e.totalAmount);
-    final totalCommission =
-        entries.fold<int>(0, (s, e) => s + e.referralCommissionAmount);
+    final unpaidCommission = entries
+        .where((e) => !e.isReferralPaid)
+        .fold<int>(0, (s, e) => s + e.referralCommissionAmount);
+    final paidCommission = entries
+        .where((e) => e.isReferralPaid)
+        .fold<int>(0, (s, e) => s + e.referralCommissionAmount);
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: const SystemUiOverlayStyle(
@@ -297,6 +519,14 @@ class _ReferralMonitoringScreenState extends State<ReferralMonitoringScreen> {
             ),
           ),
           actions: [
+            if (_selectedEntryIds.isNotEmpty)
+              TextButton(
+                onPressed: () => setState(() => _selectedEntryIds.clear()),
+                child: const Text(
+                  'Batal Pilih',
+                  style: TextStyle(color: Colors.white70),
+                ),
+              ),
             IconButton(
               onPressed: _isLoading ? null : _loadData,
               tooltip: 'Muat Ulang',
@@ -304,6 +534,9 @@ class _ReferralMonitoringScreenState extends State<ReferralMonitoringScreen> {
             ),
           ],
         ),
+        bottomNavigationBar: _selectedEntryIds.isEmpty
+            ? null
+            : _buildBatchActionBar(theme),
         body: Column(
           children: [
             Container(
@@ -353,22 +586,31 @@ class _ReferralMonitoringScreenState extends State<ReferralMonitoringScreen> {
                   ),
                   const SizedBox(height: 16),
                   Text(
-                    'Total Komisi Referral',
+                    'Kewajiban Komisi Belum Dibayar',
                     style: theme.textTheme.labelSmall?.copyWith(
                       color: Colors.white60,
                     ),
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    ProductModel.formatRupiah(totalCommission),
+                    ProductModel.formatRupiah(unpaidCommission),
                     style: theme.textTheme.headlineSmall?.copyWith(
-                      color: Colors.white,
+                      color: unpaidCommission > 0
+                          ? const Color(0xFFFBBF24)
+                          : Colors.white,
                       fontWeight: FontWeight.w800,
                     ),
                   ),
                   const SizedBox(height: 12),
                   Row(
                     children: [
+                      Expanded(
+                        child: _DarkStat(
+                          label: 'Sudah Dibayar',
+                          value: ProductModel.formatRupiah(paidCommission),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
                       Expanded(
                         child: _DarkStat(
                           label: 'Omzet Referral',
@@ -378,15 +620,8 @@ class _ReferralMonitoringScreenState extends State<ReferralMonitoringScreen> {
                       const SizedBox(width: 8),
                       Expanded(
                         child: _DarkStat(
-                          label: 'Total Closing',
+                          label: 'Closing',
                           value: '${entries.length}',
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: _DarkStat(
-                          label: 'User Referral',
-                          value: '${_referralUsers.length}',
                         ),
                       ),
                     ],
@@ -397,6 +632,113 @@ class _ReferralMonitoringScreenState extends State<ReferralMonitoringScreen> {
             Expanded(child: _buildBody(theme)),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildBatchActionBar(ThemeData theme) {
+    final ids = _selectedEntryIds.toList(growable: false);
+    return Container(
+      padding: EdgeInsets.fromLTRB(
+        16,
+        12,
+        16,
+        MediaQuery.of(context).padding.bottom + 12,
+      ),
+      decoration: const BoxDecoration(
+        color: AppColors.card,
+        border: Border(top: BorderSide(color: AppColors.border)),
+        boxShadow: [
+          BoxShadow(
+            color: Color(0x14000000),
+            blurRadius: 12,
+            offset: Offset(0, -4),
+          ),
+        ],
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Text(
+                '${ids.length} closing dipilih',
+                style: theme.textTheme.labelMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const Spacer(),
+              Text(
+                'Total Komisi: ${ProductModel.formatRupiah(_selectedCommissionTotal)}',
+                style: theme.textTheme.labelMedium?.copyWith(
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.obsidian,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: _isUpdatingPayout
+                      ? null
+                      : () => _updatePayoutStatus(
+                            ids: ids,
+                            targetStatus: ReferralPayoutStatus.unpaid,
+                          ),
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size.fromHeight(44),
+                    foregroundColor: AppColors.textPrimary,
+                    side: const BorderSide(color: AppColors.border),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                  child: const Text(
+                    'Belum Dibayar',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                flex: 2,
+                child: FilledButton.icon(
+                  onPressed: _isUpdatingPayout
+                      ? null
+                      : () => _updatePayoutStatus(
+                            ids: ids,
+                            targetStatus: ReferralPayoutStatus.paid,
+                          ),
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size.fromHeight(44),
+                    backgroundColor: AppColors.success,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                  icon: _isUpdatingPayout
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Icon(Icons.check_circle_outline_rounded, size: 18),
+                  label: const Text(
+                    'Tandai Sudah Dibayar',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }
@@ -442,12 +784,19 @@ class _ReferralMonitoringScreenState extends State<ReferralMonitoringScreen> {
 
     final summaries = _userSummaries;
     final transactions = _filteredTransactions;
+    final visibleUnpaidCount =
+        transactions.where((e) => !e.isReferralPaid).length;
 
     return RefreshIndicator(
       color: AppColors.obsidian,
       onRefresh: _loadData,
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 16, 20, 32),
+        padding: EdgeInsets.fromLTRB(
+          20,
+          16,
+          20,
+          _selectedEntryIds.isNotEmpty ? 28 : 32,
+        ),
         children: [
           Row(
             children: [
@@ -496,8 +845,7 @@ class _ReferralMonitoringScreenState extends State<ReferralMonitoringScreen> {
                     onTap: () {
                       HapticFeedback.selectionClick();
                       setState(() {
-                        _selectedReferralUserId =
-                            isSelected ? null : s.userId;
+                        _selectedReferralUserId = isSelected ? null : s.userId;
                       });
                     },
                     borderRadius: BorderRadius.circular(16),
@@ -540,7 +888,7 @@ class _ReferralMonitoringScreenState extends State<ReferralMonitoringScreen> {
                                   ),
                                 ),
                                 Text(
-                                  '@${s.username} • ${s.orderCount} closing',
+                                  '@${s.username} • ${s.orderCount} closing (${s.unpaidCount} blm bayar)',
                                   style: theme.textTheme.labelSmall?.copyWith(
                                     color: isSelected
                                         ? Colors.white70
@@ -554,16 +902,20 @@ class _ReferralMonitoringScreenState extends State<ReferralMonitoringScreen> {
                             crossAxisAlignment: CrossAxisAlignment.end,
                             children: [
                               Text(
-                                ProductModel.formatRupiah(s.totalCommission),
+                                ProductModel.formatRupiah(s.unpaidCommission),
                                 style: theme.textTheme.titleSmall?.copyWith(
                                   fontWeight: FontWeight.w800,
-                                  color: isSelected
-                                      ? Colors.white
-                                      : AppColors.success,
+                                  color: s.unpaidCommission > 0
+                                      ? (isSelected
+                                          ? const Color(0xFFFBBF24)
+                                          : const Color(0xFFD97706))
+                                      : (isSelected
+                                          ? Colors.white
+                                          : AppColors.success),
                                 ),
                               ),
                               Text(
-                                'Omzet ${ProductModel.formatRupiah(s.totalRevenue)}',
+                                'Dibayar ${ProductModel.formatRupiah(s.paidCommission)}',
                                 style: theme.textTheme.labelSmall?.copyWith(
                                   color: isSelected
                                       ? Colors.white60
@@ -581,10 +933,51 @@ class _ReferralMonitoringScreenState extends State<ReferralMonitoringScreen> {
               );
             }),
           const SizedBox(height: 16),
-          Text(
-            'Riwayat Closing Referral (${transactions.length})',
-            style: theme.textTheme.titleMedium?.copyWith(
-              fontWeight: FontWeight.w800,
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Riwayat Closing Referral (${transactions.length})',
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              if (visibleUnpaidCount > 0)
+                TextButton(
+                  onPressed: () => _selectAllVisibleUnpaid(transactions),
+                  child: const Text(
+                    'Pilih Blm Bayar',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                _StatusFilterChip(
+                  label: 'Semua',
+                  selected: _payoutFilter == null,
+                  onTap: () => setState(() => _payoutFilter = null),
+                ),
+                const SizedBox(width: 8),
+                _StatusFilterChip(
+                  label: 'Belum Dibayar',
+                  selected: _payoutFilter == ReferralPayoutStatus.unpaid,
+                  onTap: () =>
+                      setState(() => _payoutFilter = ReferralPayoutStatus.unpaid),
+                ),
+                const SizedBox(width: 8),
+                _StatusFilterChip(
+                  label: 'Sudah Dibayar',
+                  selected: _payoutFilter == ReferralPayoutStatus.paid,
+                  onTap: () =>
+                      setState(() => _payoutFilter = ReferralPayoutStatus.paid),
+                ),
+              ],
             ),
           ),
           const SizedBox(height: 10),
@@ -626,153 +1019,271 @@ class _ReferralMonitoringScreenState extends State<ReferralMonitoringScreen> {
               ),
             )
           else
-            ...transactions.map(
-              (tx) => Padding(
+            ...transactions.map((tx) {
+              final isChecked = _selectedEntryIds.contains(tx.id);
+              final isPaid = tx.isReferralPaid;
+
+              return Padding(
                 padding: const EdgeInsets.only(bottom: 10),
-                child: Container(
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: AppColors.card,
+                child: Material(
+                  color: AppColors.card,
+                  borderRadius: BorderRadius.circular(16),
+                  child: InkWell(
+                    onTap: () => _toggleSelection(tx.id),
                     borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: AppColors.border),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 3,
-                            ),
-                            decoration: BoxDecoration(
-                              color: AppColors.obsidian,
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: Text(
-                              tx.createdByName ?? 'Referral',
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: Colors.white,
-                                fontWeight: FontWeight.w700,
-                                fontSize: 10,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              tx.formattedDate,
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: AppColors.textSecondary,
-                              ),
-                            ),
-                          ),
-                          Text(
-                            ProductModel.formatRupiah(tx.totalAmount),
-                            style: theme.textTheme.titleSmall?.copyWith(
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        tx.productName ?? 'Order Produk',
-                        style: theme.textTheme.titleSmall?.copyWith(
-                          fontWeight: FontWeight.w700,
+                    child: Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(
+                          color:
+                              isChecked ? AppColors.obsidian : AppColors.border,
+                          width: isChecked ? 1.6 : 1,
                         ),
                       ),
-                      const SizedBox(height: 2),
-                      Text(
-                        [
-                          '${tx.quantity} ${tx.unit ?? 'pcs'} × ${ProductModel.formatRupiah(tx.unitPrice)}',
-                          if (tx.customerName != null) tx.customerName!,
-                          if (tx.customerPhone != null) tx.customerPhone!,
-                        ].join(' • '),
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: AppColors.textSecondary,
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      const Divider(height: 1),
-                      const SizedBox(height: 8),
-                      Row(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 4,
-                            ),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFF0FDF4),
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: Text(
-                              'Komisi ${ProductModel.formatPercent(tx.referralCommissionPercent)}: '
-                              '${ProductModel.formatRupiah(tx.referralCommissionAmount)}',
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: AppColors.success,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                          ),
-                          const Spacer(),
-                          if (tx.notes != null)
-                            InkWell(
-                              onTap: () => _showNotesModal(tx),
-                              borderRadius: BorderRadius.circular(6),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 4,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: AppColors.inputFill,
-                                  borderRadius: BorderRadius.circular(6),
-                                  border: Border.all(color: AppColors.border),
-                                ),
-                                child: const Text(
-                                  'Ket',
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w700,
+                          Row(
+                            children: [
+                              SizedBox(
+                                width: 24,
+                                height: 24,
+                                child: Checkbox(
+                                  value: isChecked,
+                                  activeColor: AppColors.obsidian,
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(5),
                                   ),
+                                  onChanged: (_) => _toggleSelection(tx.id),
                                 ),
                               ),
-                            ),
-                          if (tx.hasAttachment) ...[
-                            const SizedBox(width: 6),
-                            InkWell(
-                              onTap: () => _openAttachment(tx.attachmentUrl!),
-                              borderRadius: BorderRadius.circular(6),
-                              child: Container(
+                              const SizedBox(width: 8),
+                              Container(
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 8,
-                                  vertical: 4,
+                                  vertical: 3,
                                 ),
                                 decoration: BoxDecoration(
                                   color: AppColors.obsidian,
                                   borderRadius: BorderRadius.circular(6),
                                 ),
-                                child: const Text(
-                                  'Bukti',
-                                  style: TextStyle(
+                                child: Text(
+                                  tx.createdByName ?? 'Referral',
+                                  style: theme.textTheme.labelSmall?.copyWith(
                                     color: Colors.white,
-                                    fontSize: 11,
                                     fontWeight: FontWeight.w700,
+                                    fontSize: 10,
                                   ),
                                 ),
                               ),
+                              const SizedBox(width: 6),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: isPaid
+                                      ? const Color(0xFFF0FDF4)
+                                      : const Color(0xFFFFFBEB),
+                                  borderRadius: BorderRadius.circular(6),
+                                  border: Border.all(
+                                    color: isPaid
+                                        ? const Color(0xFFBBF7D0)
+                                        : const Color(0xFFFDE68A),
+                                  ),
+                                ),
+                                child: Text(
+                                  isPaid ? 'SUDAH DIBAYAR' : 'BELUM DIBAYAR',
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: isPaid
+                                        ? AppColors.success
+                                        : const Color(0xFFB45309),
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 9,
+                                  ),
+                                ),
+                              ),
+                              const Spacer(),
+                              Text(
+                                tx.formattedDate,
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: AppColors.textSecondary,
+                                  fontSize: 11,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      tx.productName ?? 'Order Produk',
+                                      style:
+                                          theme.textTheme.titleSmall?.copyWith(
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      [
+                                        '${tx.quantity} ${tx.unit ?? 'pcs'} × ${ProductModel.formatRupiah(tx.unitPrice)}',
+                                        if (tx.customerName != null)
+                                          tx.customerName!,
+                                        if (tx.customerPhone != null)
+                                          tx.customerPhone!,
+                                      ].join(' • '),
+                                      style:
+                                          theme.textTheme.bodySmall?.copyWith(
+                                        color: AppColors.textSecondary,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                ProductModel.formatRupiah(tx.totalAmount),
+                                style: theme.textTheme.titleSmall?.copyWith(
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (isPaid &&
+                              (tx.formattedPaidAt != null ||
+                                  tx.referralPaidByName != null)) ...[
+                            const SizedBox(height: 6),
+                            Text(
+                              'Dibayar${tx.formattedPaidAt != null ? ' ${tx.formattedPaidAt}' : ''}'
+                              '${tx.referralPaidByName != null ? ' oleh ${tx.referralPaidByName}' : ''}',
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: AppColors.success,
+                                fontWeight: FontWeight.w600,
+                              ),
                             ),
                           ],
+                          const SizedBox(height: 10),
+                          const Divider(height: 1),
+                          const SizedBox(height: 8),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  'Komisi (${ProductModel.formatPercent(tx.referralCommissionPercent)}): '
+                                  '${ProductModel.formatRupiah(tx.referralCommissionAmount)}',
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: isPaid
+                                        ? AppColors.success
+                                        : const Color(0xFFB45309),
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                              InkWell(
+                                onTap: _isUpdatingPayout
+                                    ? null
+                                    : () => _updatePayoutStatus(
+                                          ids: [tx.id],
+                                          targetStatus: isPaid
+                                              ? ReferralPayoutStatus.unpaid
+                                              : ReferralPayoutStatus.paid,
+                                        ),
+                                borderRadius: BorderRadius.circular(6),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 9,
+                                    vertical: 5,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: isPaid
+                                        ? AppColors.inputFill
+                                        : AppColors.success,
+                                    borderRadius: BorderRadius.circular(6),
+                                    border: isPaid
+                                        ? Border.all(color: AppColors.border)
+                                        : null,
+                                  ),
+                                  child: Text(
+                                    isPaid ? 'Batal Bayar' : 'Tandai Bayar',
+                                    style: TextStyle(
+                                      color: isPaid
+                                          ? AppColors.textPrimary
+                                          : Colors.white,
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              if (tx.notes != null) ...[
+                                const SizedBox(width: 6),
+                                InkWell(
+                                  onTap: () => _showNotesModal(tx),
+                                  borderRadius: BorderRadius.circular(6),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 5,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: AppColors.inputFill,
+                                      borderRadius: BorderRadius.circular(6),
+                                      border: Border.all(
+                                        color: AppColors.border,
+                                      ),
+                                    ),
+                                    child: const Text(
+                                      'Ket',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                              if (tx.hasAttachment) ...[
+                                const SizedBox(width: 6),
+                                InkWell(
+                                  onTap: () =>
+                                      _openAttachment(tx.attachmentUrl!),
+                                  borderRadius: BorderRadius.circular(6),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 5,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: AppColors.obsidian,
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                    child: const Text(
+                                      'Bukti',
+                                      style: TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
                         ],
                       ),
-                    ],
+                    ),
                   ),
                 ),
-              ),
-            ),
+              );
+            }),
         ],
       ),
     );
@@ -815,6 +1326,43 @@ class _DarkStat extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _StatusFilterChip extends StatelessWidget {
+  const _StatusFilterChip({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(100),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+        decoration: BoxDecoration(
+          color: selected ? AppColors.obsidian : AppColors.card,
+          borderRadius: BorderRadius.circular(100),
+          border: Border.all(
+            color: selected ? AppColors.obsidian : AppColors.border,
+          ),
+        ),
+        child: Text(
+          label,
+          style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                color: selected ? Colors.white : AppColors.textPrimary,
+                fontWeight: FontWeight.w700,
+              ),
+        ),
       ),
     );
   }

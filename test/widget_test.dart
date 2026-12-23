@@ -142,8 +142,14 @@ void main() {
         'customer_phone': '08123456789',
         'attachment_url': 'https://drive.google.com/file/d/abc/view',
         'attachment_name': 'bukti.jpg',
+        'referral_commission_percent': 10,
+        'referral_commission_amount': 35000,
+        'referral_payout_status': 'paid',
+        'referral_paid_at': '2026-12-23 15:00:00',
+        'referral_paid_by_name': 'Administrator CB3',
         'created_by': 1,
         'created_by_name': 'Administrator CB3',
+        'created_by_role': 'referral',
       });
       final wd = SalesHistoryModel.fromMap({
         'id': 2,
@@ -157,9 +163,14 @@ void main() {
       expect(order.entryType, HistoryEntryType.order);
       expect(order.entryType.isIncome, isTrue);
       expect(order.hasAttachment, isTrue);
+      expect(order.isReferralEntry, isTrue);
+      expect(order.isReferralPaid, isTrue);
+      expect(order.referralPayoutStatus, ReferralPayoutStatus.paid);
+      expect(order.referralPaidByName, 'Administrator CB3');
       expect(wd.entryType, HistoryEntryType.withdrawal);
       expect(wd.entryType.isWithdrawal, isTrue);
       expect(wd.hasAttachment, isFalse);
+      expect(wd.isReferralPaid, isFalse);
 
       final suggestion = CustomerSuggestion.fromMap({
         'customer_name': '  Budi Santoso ',
