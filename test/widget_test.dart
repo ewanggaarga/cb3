@@ -12,6 +12,7 @@ import 'package:cb3/services/analytics_service.dart';
 import 'package:cb3/services/auth_service.dart';
 import 'package:cb3/services/drive_upload_service.dart';
 import 'package:cb3/services/product_service.dart';
+import 'package:cb3/services/sales_history_service.dart';
 import 'package:cb3/services/user_service.dart';
 import 'package:cb3/theme/app_theme.dart';
 import 'package:flutter/material.dart';
@@ -171,6 +172,16 @@ void main() {
       expect(wd.entryType.isWithdrawal, isTrue);
       expect(wd.hasAttachment, isFalse);
       expect(wd.isReferralPaid, isFalse);
+
+      final notes = SalesHistoryService.buildReferralPayoutNotes(
+        entries: [order],
+        totalCommission: 35000,
+        extraNotes: 'Transfer BCA',
+      );
+      expect(notes, contains('#1'));
+      expect(notes, contains('Jasa Desain'));
+      expect(notes, contains('Rp 35.000'));
+      expect(notes, contains('Transfer BCA'));
 
       final suggestion = CustomerSuggestion.fromMap({
         'customer_name': '  Budi Santoso ',

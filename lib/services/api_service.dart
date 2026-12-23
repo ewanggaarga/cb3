@@ -80,4 +80,54 @@ class ApiService {
         .map((row) => Map<String, dynamic>.from(row as Map))
         .toList(growable: false);
   }
+
+  /// Menjalankan query INSERT dan mengembalikan `last_insert_id` dari backend.
+  Future<int?> executeAndReturnId(
+    String sql, {
+    List<Object?> params = const [],
+  }) async {
+    final url = _resolvedBaseUrl;
+    final http.Response response;
+    try {
+      response = await _client
+          .post(
+            Uri.parse(url),
+            headers: {
+              'Content-Type': 'application/json',
+              if (_resolvedSecret.isNotEmpty) 'X-API-Key': _resolvedSecret,
+            },
+            body: jsonEncode({
+              'sql': sql,
+              'params': params,
+            }),
+          )
+          .timeout(const Duration(seconds: 20));
+    } catch (e) {
+      throw ApiException('Gagal terhubung ke server backend ($url): $e');
+    }
+
+    final Map<String, dynamic> decoded;
+    try {
+      decoded = jsonDecode(response.body) as Map<String, dynamic>;
+    } catch (_) {
+      throw ApiException(
+        'Respon server backend tidak valid (HTTP ${response.statusCode}).',
+        statusCode: response.statusCode,
+      );
+    }
+
+    if (response.statusCode < 200 ||
+        response.statusCode >= 300 ||
+        decoded['success'] != true) {
+      throw ApiException(
+        (decoded['message'] as String?) ??
+            'Permintaan ke backend gagal (HTTP ${response.statusCode}).',
+        statusCode: response.statusCode,
+      );
+    }
+
+    final rawId = decoded['last_insert_id'];
+    if (rawId is num) return rawId.toInt();
+    return int.tryParse(rawId?.toString() ?? '');
+  }
 }

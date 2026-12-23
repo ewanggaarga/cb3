@@ -1,11 +1,16 @@
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../models/analytics_model.dart';
 import '../../models/product_model.dart';
 import '../../models/sales_history_model.dart';
 import '../../models/user_model.dart';
+import '../../services/drive_upload_service.dart';
 import '../../services/sales_history_service.dart';
 import '../../services/user_service.dart';
 import '../../theme/app_theme.dart';
@@ -57,6 +62,7 @@ class ReferralMonitoringScreen extends StatefulWidget {
 class _ReferralMonitoringScreenState extends State<ReferralMonitoringScreen> {
   late final SalesHistoryService _historyService;
   late final UserService _userService;
+  final _driveUploadService = DriveUploadService();
   final _searchController = TextEditingController();
 
   List<UserModel> _referralUsers = const [];
@@ -277,109 +283,58 @@ class _ReferralMonitoringScreenState extends State<ReferralMonitoringScreen> {
     if (ids.isEmpty || _isUpdatingPayout) return;
     HapticFeedback.lightImpact();
 
-    final selectedCommission = _allReferralEntries
+    final selectedEntries = _allReferralEntries
         .where((e) => ids.contains(e.id))
-        .fold<int>(0, (sum, e) => sum + e.referralCommissionAmount);
+        .toList(growable: false);
+    if (selectedEntries.isEmpty) return;
 
-    final confirmed = await showModalBottomSheet<bool>(
+    final selectedCommission = selectedEntries.fold<int>(
+      0,
+      (sum, e) => sum + e.referralCommissionAmount,
+    );
+
+    final modalResult = await showModalBottomSheet<_PayoutConfirmResult>(
       context: context,
+      isScrollControlled: true,
       backgroundColor: AppColors.card,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
-      builder: (ctx) {
-        final theme = Theme.of(ctx);
-        final isMarkingPaid = targetStatus.isPaid;
-        return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Center(
-                  child: Container(
-                    width: 40,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: AppColors.border,
-                      borderRadius: BorderRadius.circular(100),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 18),
-                Text(
-                  isMarkingPaid
-                      ? 'Tandai Sudah Dibayar?'
-                      : 'Kembalikan ke Belum Dibayar?',
-                  style: theme.textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  isMarkingPaid
-                      ? '${ids.length} transaksi closing referral dengan total komisi '
-                          '${ProductModel.formatRupiah(selectedCommission)} akan ditandai SUDAH DIBAYAR oleh ${widget.currentUser.fullName}.'
-                      : '${ids.length} transaksi closing referral akan dikembalikan statusnya menjadi BELUM DIBAYAR.',
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: AppColors.textSecondary,
-                    height: 1.45,
-                  ),
-                ),
-                const SizedBox(height: 22),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: () => Navigator.of(ctx).pop(false),
-                        style: OutlinedButton.styleFrom(
-                          minimumSize: const Size.fromHeight(48),
-                          foregroundColor: AppColors.textPrimary,
-                          side: const BorderSide(color: AppColors.border),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                        ),
-                        child: const Text('Batal'),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: FilledButton(
-                        onPressed: () => Navigator.of(ctx).pop(true),
-                        style: FilledButton.styleFrom(
-                          minimumSize: const Size.fromHeight(48),
-                          backgroundColor: isMarkingPaid
-                              ? AppColors.success
-                              : AppColors.obsidian,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                        ),
-                        child: Text(
-                          isMarkingPaid ? 'Ya, Sudah Bayar' : 'Ya, Belum Bayar',
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        );
-      },
+      builder: (_) => _PayoutConfirmSheet(
+        entries: selectedEntries,
+        totalCommission: selectedCommission,
+        targetStatus: targetStatus,
+        payerName: widget.currentUser.fullName,
+      ),
     );
 
-    if (confirmed != true) return;
+    if (modalResult == null || !modalResult.confirmed) return;
 
     setState(() => _isUpdatingPayout = true);
     try {
-      await _historyService.updateReferralPayoutStatus(
-        entryIds: ids,
+      String? attachmentUrl;
+      String? attachmentName;
+
+      if (targetStatus.isPaid && modalResult.attachmentBytes != null) {
+        final uploaded = await _driveUploadService.uploadBytes(
+          bytes: modalResult.attachmentBytes!,
+          fileName: modalResult.attachmentName ?? 'bukti_transfer_referral.jpg',
+        );
+        attachmentUrl = uploaded.url;
+        attachmentName = uploaded.name;
+      }
+
+      final wdId = await _historyService.updateReferralPayoutStatus(
+        entries: selectedEntries,
         status: targetStatus,
+        updatedByUserId: widget.currentUser.id,
         updatedByName: widget.currentUser.fullName,
+        updatedByRole: widget.currentUser.role.name,
+        extraNotes: modalResult.extraNotes,
+        attachmentUrl: attachmentUrl,
+        attachmentName: attachmentName,
       );
+
       _selectedEntryIds.removeAll(ids);
       await _loadData();
       if (!mounted) return;
@@ -390,9 +345,20 @@ class _ReferralMonitoringScreenState extends State<ReferralMonitoringScreen> {
           backgroundColor: AppColors.obsidian,
           content: Text(
             targetStatus.isPaid
-                ? '${ids.length} closing ditandai SUDAH DIBAYAR.'
-                : '${ids.length} closing dikembalikan ke BELUM DIBAYAR.',
+                ? (wdId != null
+                    ? '${selectedEntries.length} closing ditandai SUDAH DIBAYAR & otomatis dicatat sebagai WD #$wdId.'
+                    : '${selectedEntries.length} closing ditandai SUDAH DIBAYAR.')
+                : '${selectedEntries.length} closing dikembalikan ke BELUM DIBAYAR.',
           ),
+        ),
+      );
+    } on DriveUploadException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: AppColors.danger,
+          content: Text(e.message),
         ),
       );
     } on SalesHistoryException catch (e) {
@@ -1158,11 +1124,13 @@ class _ReferralMonitoringScreenState extends State<ReferralMonitoringScreen> {
                           ),
                           if (isPaid &&
                               (tx.formattedPaidAt != null ||
-                                  tx.referralPaidByName != null)) ...[
+                                  tx.referralPaidByName != null ||
+                                  tx.referralPayoutWdId != null)) ...[
                             const SizedBox(height: 6),
                             Text(
                               'Dibayar${tx.formattedPaidAt != null ? ' ${tx.formattedPaidAt}' : ''}'
-                              '${tx.referralPaidByName != null ? ' oleh ${tx.referralPaidByName}' : ''}',
+                              '${tx.referralPaidByName != null ? ' oleh ${tx.referralPaidByName}' : ''}'
+                              '${tx.referralPayoutWdId != null ? ' • WD #${tx.referralPayoutWdId}' : ''}',
                               style: theme.textTheme.labelSmall?.copyWith(
                                 color: AppColors.success,
                                 fontWeight: FontWeight.w600,
@@ -1362,6 +1330,347 @@ class _StatusFilterChip extends StatelessWidget {
                 color: selected ? Colors.white : AppColors.textPrimary,
                 fontWeight: FontWeight.w700,
               ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PayoutConfirmResult {
+  const _PayoutConfirmResult({
+    required this.confirmed,
+    this.extraNotes,
+    this.attachmentBytes,
+    this.attachmentName,
+  });
+
+  final bool confirmed;
+  final String? extraNotes;
+  final Uint8List? attachmentBytes;
+  final String? attachmentName;
+}
+
+class _PayoutConfirmSheet extends StatefulWidget {
+  const _PayoutConfirmSheet({
+    required this.entries,
+    required this.totalCommission,
+    required this.targetStatus,
+    required this.payerName,
+  });
+
+  final List<SalesHistoryModel> entries;
+  final int totalCommission;
+  final ReferralPayoutStatus targetStatus;
+  final String payerName;
+
+  @override
+  State<_PayoutConfirmSheet> createState() => _PayoutConfirmSheetState();
+}
+
+class _PayoutConfirmSheetState extends State<_PayoutConfirmSheet> {
+  final _notesController = TextEditingController();
+  final _imagePicker = ImagePicker();
+
+  Uint8List? _attachmentBytes;
+  String? _attachmentName;
+
+  @override
+  void dispose() {
+    _notesController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickImage(ImageSource source) async {
+    try {
+      final picked = await _imagePicker.pickImage(
+        source: source,
+        imageQuality: 85,
+        maxWidth: 1920,
+      );
+      if (picked == null) return;
+      final bytes = await picked.readAsBytes();
+      if (!mounted) return;
+      setState(() {
+        _attachmentBytes = bytes;
+        _attachmentName = picked.name;
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _pickFile() async {
+    try {
+      final result = await FilePicker.platform.pickFiles(
+        type: FileType.any,
+        withData: true,
+      );
+      if (result == null || result.files.isEmpty) return;
+      final file = result.files.first;
+      Uint8List? bytes = file.bytes;
+      if (bytes == null && file.path != null) {
+        bytes = await File(file.path!).readAsBytes();
+      }
+      if (bytes == null || !mounted) return;
+      setState(() {
+        _attachmentBytes = bytes;
+        _attachmentName = file.name;
+      });
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isMarkingPaid = widget.targetStatus.isPaid;
+    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+
+    return SafeArea(
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(24, 16, 24, bottomInset + 24),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: AppColors.border,
+                    borderRadius: BorderRadius.circular(100),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 18),
+              Text(
+                isMarkingPaid
+                    ? 'Tandai Sudah Dibayar & Catat WD'
+                    : 'Kembalikan ke Belum Dibayar?',
+                style: theme.textTheme.titleLarge?.copyWith(
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                isMarkingPaid
+                    ? '${widget.entries.length} closing referral dengan total komisi '
+                        '${ProductModel.formatRupiah(widget.totalCommission)} akan ditandai SUDAH DIBAYAR '
+                        'dan otomatis dicatat sebagai 1 transaksi WD / Tarik Dana kumulatif di Riwayat Penjualan.'
+                    : '${widget.entries.length} closing referral akan dikembalikan statusnya menjadi BELUM DIBAYAR.',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: AppColors.textSecondary,
+                  height: 1.45,
+                ),
+              ),
+              if (isMarkingPaid) ...[
+                const SizedBox(height: 14),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: AppColors.inputFill,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: AppColors.border),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Rincian Closing (${widget.entries.length}):',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.textPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      ...widget.entries.take(5).map(
+                            (e) => Padding(
+                              padding: const EdgeInsets.only(bottom: 3),
+                              child: Text(
+                                '• #${e.id} ${e.createdByName ?? 'Referral'} — '
+                                '${e.productName ?? 'Order'} '
+                                '(${ProductModel.formatRupiah(e.referralCommissionAmount)})',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: AppColors.textSecondary,
+                                ),
+                              ),
+                            ),
+                          ),
+                      if (widget.entries.length > 5)
+                        Text(
+                          '... dan ${widget.entries.length - 5} closing lainnya',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: AppColors.textSecondary,
+                            fontStyle: FontStyle.italic,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 14),
+                TextField(
+                  controller: _notesController,
+                  maxLines: 2,
+                  decoration: const InputDecoration(
+                    labelText: 'Catatan Tambahan WD (Opsional)',
+                    hintText: 'Misal: Transfer BCA a.n. Partner',
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  'Lampiran Bukti Transfer (Opsional)',
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                if (_attachmentBytes != null)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppColors.inputFill,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: AppColors.obsidian),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(
+                          Icons.attach_file_rounded,
+                          size: 18,
+                          color: AppColors.obsidian,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            _attachmentName ?? 'bukti_transfer',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.labelMedium?.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(),
+                          onPressed: () => setState(() {
+                            _attachmentBytes = null;
+                            _attachmentName = null;
+                          }),
+                          icon: const Icon(Icons.close_rounded, size: 18),
+                        ),
+                      ],
+                    ),
+                  )
+                else
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () => _pickImage(ImageSource.gallery),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: AppColors.textPrimary,
+                            side: const BorderSide(color: AppColors.border),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                          ),
+                          icon: const Icon(
+                            Icons.photo_library_outlined,
+                            size: 16,
+                          ),
+                          label: const Text('Galeri'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () => _pickImage(ImageSource.camera),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: AppColors.textPrimary,
+                            side: const BorderSide(color: AppColors.border),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                          ),
+                          icon: const Icon(Icons.camera_alt_outlined, size: 16),
+                          label: const Text('Kamera'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: _pickFile,
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: AppColors.textPrimary,
+                            side: const BorderSide(color: AppColors.border),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                          ),
+                          icon: const Icon(
+                            Icons.insert_drive_file_outlined,
+                            size: 16,
+                          ),
+                          label: const Text('File'),
+                        ),
+                      ),
+                    ],
+                  ),
+              ],
+              const SizedBox(height: 20),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.of(context).pop(
+                        const _PayoutConfirmResult(confirmed: false),
+                      ),
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size.fromHeight(48),
+                        foregroundColor: AppColors.textPrimary,
+                        side: const BorderSide(color: AppColors.border),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      child: const Text('Batal'),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    flex: 2,
+                    child: FilledButton(
+                      onPressed: () => Navigator.of(context).pop(
+                        _PayoutConfirmResult(
+                          confirmed: true,
+                          extraNotes: _notesController.text,
+                          attachmentBytes: _attachmentBytes,
+                          attachmentName: _attachmentName,
+                        ),
+                      ),
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size.fromHeight(48),
+                        backgroundColor: isMarkingPaid
+                            ? AppColors.success
+                            : AppColors.obsidian,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      child: Text(
+                        isMarkingPaid ? 'Bayar & Catat WD' : 'Ya, Belum Bayar',
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );

@@ -59,6 +59,7 @@ class SalesHistoryService {
         's.customer_phone, s.notes, s.attachment_url, s.attachment_name, '
         's.referral_commission_percent, s.referral_commission_amount, '
         's.referral_payout_status, s.referral_paid_at, s.referral_paid_by_name, '
+        's.referral_payout_wd_id, '
         's.created_by, COALESCE(s.created_by_name, u.full_name) AS created_by_name, '
         'COALESCE(u.role, s.created_by_role) AS created_by_role, '
         's.transaction_date, s.created_at '
@@ -332,37 +333,137 @@ class SalesHistoryService {
     }
   }
 
-  Future<void> updateReferralPayoutStatus({
-    required List<int> entryIds,
+  /// Menandai 1 atau beberapa closing referral sebagai Sudah Dibayar / Belum Dibayar.
+  /// Saat ditandai `paid` dengan [entries] yang memiliki total komisi > 0,
+  /// otomatis membuat 1 catatan WD / Tarik Dana kumulatif di `sales_history`
+  /// lengkap dengan rincian setiap closing agar 100% tertelusur.
+  /// Mengembalikan ID catatan WD yang dibuat (jika ada).
+  Future<int?> updateReferralPayoutStatus({
+    required List<SalesHistoryModel> entries,
     required ReferralPayoutStatus status,
+    required int updatedByUserId,
     required String updatedByName,
+    required String updatedByRole,
+    String? extraNotes,
+    String? attachmentUrl,
+    String? attachmentName,
   }) async {
-    if (entryIds.isEmpty) return;
+    if (entries.isEmpty) return null;
 
+    final entryIds = entries.map((e) => e.id).toList(growable: false);
     final placeholders = List.filled(entryIds.length, '?').join(', ');
-    final sql = status.isPaid
-        ? 'UPDATE sales_history SET '
-            'referral_payout_status = ?, '
-            'referral_paid_at = UTC_TIMESTAMP(), '
-            'referral_paid_by_name = ?, '
-            'updated_at = UTC_TIMESTAMP() '
-            'WHERE id IN ($placeholders);'
-        : 'UPDATE sales_history SET '
-            'referral_payout_status = ?, '
-            'referral_paid_at = NULL, '
-            'referral_paid_by_name = NULL, '
-            'updated_at = UTC_TIMESTAMP() '
-            'WHERE id IN ($placeholders);';
-
-    final params = status.isPaid
-        ? <Object?>[status.dbValue, updatedByName, ...entryIds]
-        : <Object?>[status.dbValue, ...entryIds];
 
     try {
-      await _apiService.query(sql, params: params);
+      if (status.isPaid) {
+        final totalCommission = entries.fold<int>(
+          0,
+          (sum, e) => sum + e.referralCommissionAmount,
+        );
+
+        int? wdId;
+        if (totalCommission > 0) {
+          final referralNames = entries
+              .map((e) => (e.createdByName ?? 'Referral').trim())
+              .where((n) => n.isNotEmpty)
+              .toSet();
+          final customerLabel = referralNames.length == 1
+              ? 'Komisi Referral - ${referralNames.first}'
+              : 'Komisi Referral (${referralNames.length} akun)';
+
+          final detailNotes = buildReferralPayoutNotes(
+            entries: entries,
+            totalCommission: totalCommission,
+            extraNotes: extraNotes,
+          );
+
+          final sqlDate = SalesHistoryModel.toSqlUtc(DateTime.now());
+          wdId = await _apiService.executeAndReturnId(
+            'INSERT INTO sales_history '
+            '(entry_type, product_id, product_name, product_type, quantity, unit, '
+            'unit_price, total_amount, customer_name, customer_phone, notes, '
+            'attachment_url, attachment_name, referral_commission_percent, '
+            'referral_commission_amount, transaction_date, created_by, '
+            'created_by_name, created_by_role) '
+            'VALUES (?, NULL, NULL, NULL, 1, NULL, ?, ?, ?, NULL, ?, ?, ?, 0, 0, ?, ?, ?, ?);',
+            params: [
+              HistoryEntryType.withdrawal.dbValue,
+              totalCommission,
+              totalCommission,
+              customerLabel,
+              detailNotes,
+              attachmentUrl,
+              attachmentName,
+              sqlDate,
+              updatedByUserId,
+              updatedByName,
+              updatedByRole,
+            ],
+          );
+        }
+
+        await _apiService.query(
+          'UPDATE sales_history SET '
+          'referral_payout_status = ?, '
+          'referral_paid_at = UTC_TIMESTAMP(), '
+          'referral_paid_by_name = ?, '
+          'referral_payout_wd_id = ?, '
+          'updated_at = UTC_TIMESTAMP() '
+          'WHERE id IN ($placeholders);',
+          params: <Object?>[status.dbValue, updatedByName, wdId, ...entryIds],
+        );
+
+        return wdId;
+      } else {
+        await _apiService.query(
+          'UPDATE sales_history SET '
+          'referral_payout_status = ?, '
+          'referral_paid_at = NULL, '
+          'referral_paid_by_name = NULL, '
+          'referral_payout_wd_id = NULL, '
+          'updated_at = UTC_TIMESTAMP() '
+          'WHERE id IN ($placeholders);',
+          params: <Object?>[status.dbValue, ...entryIds],
+        );
+        return null;
+      }
     } on ApiException catch (e) {
       throw SalesHistoryException(e.message);
     }
+  }
+
+  static String buildReferralPayoutNotes({
+    required List<SalesHistoryModel> entries,
+    required int totalCommission,
+    String? extraNotes,
+  }) {
+    final buf = StringBuffer()
+      ..writeln('Pembayaran Komisi Referral (${entries.length} closing)')
+      ..writeln('Total Komisi: ${ProductModel.formatRupiah(totalCommission)}')
+      ..writeln('--------------------------------');
+
+    for (var i = 0; i < entries.length; i++) {
+      final e = entries[i];
+      final refName = e.createdByName ?? 'Referral';
+      final prodName = e.productName ?? 'Order Produk';
+      final cstPart = e.customerName != null ? ' • Cst: ${e.customerName}' : '';
+      buf
+        ..writeln('${i + 1}. #${e.id} | ${e.formattedDate} | $refName')
+        ..writeln('   $prodName$cstPart')
+        ..writeln(
+          '   Omzet: ${ProductModel.formatRupiah(e.totalAmount)} • '
+          'Komisi (${ProductModel.formatPercent(e.referralCommissionPercent)}): '
+          '${ProductModel.formatRupiah(e.referralCommissionAmount)}',
+        );
+    }
+
+    final cleanExtra = extraNotes?.trim();
+    if (cleanExtra != null && cleanExtra.isNotEmpty) {
+      buf
+        ..writeln('--------------------------------')
+        ..writeln('Catatan: $cleanExtra');
+    }
+
+    return buf.toString().trim();
   }
 
   Future<void> deleteEntry(int id) async {

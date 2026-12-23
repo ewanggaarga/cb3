@@ -82,6 +82,7 @@ class SalesHistoryModel {
     this.referralPayoutStatus = ReferralPayoutStatus.unpaid,
     this.referralPaidAt,
     this.referralPaidByName,
+    this.referralPayoutWdId,
     required this.createdBy,
     this.createdByName,
     this.createdByRole,
@@ -108,6 +109,7 @@ class SalesHistoryModel {
   final ReferralPayoutStatus referralPayoutStatus;
   final String? referralPaidAt;
   final String? referralPaidByName;
+  final int? referralPayoutWdId;
   final int createdBy;
   final String? createdByName;
   final String? createdByRole;
@@ -160,6 +162,9 @@ class SalesHistoryModel {
       referralPaidAt: _cleanNullable(map['referral_paid_at']?.toString()),
       referralPaidByName:
           _cleanNullable(map['referral_paid_by_name']?.toString()),
+      referralPayoutWdId: map['referral_payout_wd_id'] == null
+          ? null
+          : _parseInt(map['referral_payout_wd_id']),
       createdBy: _parseInt(map['created_by']),
       createdByName: _cleanNullable(map['created_by_name']?.toString()),
       createdByRole: _cleanNullable(map['created_by_role']?.toString()),
