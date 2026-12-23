@@ -58,7 +58,7 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
       setState(() => _errorMessage = e.message);
     } catch (_) {
       if (!mounted) return;
-      setState(() => _errorMessage = 'Gagal memuat daftar pengguna dari D1.');
+      setState(() => _errorMessage = 'Gagal memuat daftar pengguna dari database.');
     } finally {
       if (mounted) {
         setState(() => _isLoading = false);
@@ -79,7 +79,8 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
   }
 
   int get _adminCount => _users.where((u) => u.role.isAdmin).length;
-  int get _memberCount => _users.where((u) => !u.role.isAdmin).length;
+  int get _memberCount => _users.where((u) => u.role.isMember).length;
+  int get _referralCount => _users.where((u) => u.role.isReferral).length;
 
   Future<void> _openForm({UserModel? user}) async {
     HapticFeedback.lightImpact();
@@ -177,7 +178,7 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  'Akun "${user.fullName}" (@${user.username}) akan dihapus dari Cloudflare D1.',
+                  'Akun "${user.fullName}" (@${user.username}) akan dihapus dari database.',
                   style: theme.textTheme.bodyMedium?.copyWith(
                     color: AppColors.textSecondary,
                   ),
@@ -298,22 +299,22 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
                 children: [
                   Expanded(
                     child: _UserStatTile(
-                      label: 'Total User',
-                      value: '${_users.length}',
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: _UserStatTile(
                       label: 'Admin',
                       value: '$_adminCount',
                     ),
                   ),
-                  const SizedBox(width: 10),
+                  const SizedBox(width: 8),
                   Expanded(
                     child: _UserStatTile(
                       label: 'Member',
                       value: '$_memberCount',
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _UserStatTile(
+                      label: 'Referral',
+                      value: '$_referralCount',
                     ),
                   ),
                 ],
@@ -344,28 +345,38 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
                     ),
                   ),
                   const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      _RoleFilterChip(
-                        label: 'Semua',
-                        selected: _roleFilter == null,
-                        onTap: () => setState(() => _roleFilter = null),
-                      ),
-                      const SizedBox(width: 8),
-                      _RoleFilterChip(
-                        label: 'Admin',
-                        selected: _roleFilter == UserRole.admin,
-                        onTap: () =>
-                            setState(() => _roleFilter = UserRole.admin),
-                      ),
-                      const SizedBox(width: 8),
-                      _RoleFilterChip(
-                        label: 'Member',
-                        selected: _roleFilter == UserRole.member,
-                        onTap: () =>
-                            setState(() => _roleFilter = UserRole.member),
-                      ),
-                    ],
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        _RoleFilterChip(
+                          label: 'Semua',
+                          selected: _roleFilter == null,
+                          onTap: () => setState(() => _roleFilter = null),
+                        ),
+                        const SizedBox(width: 8),
+                        _RoleFilterChip(
+                          label: 'Admin',
+                          selected: _roleFilter == UserRole.admin,
+                          onTap: () =>
+                              setState(() => _roleFilter = UserRole.admin),
+                        ),
+                        const SizedBox(width: 8),
+                        _RoleFilterChip(
+                          label: 'Member',
+                          selected: _roleFilter == UserRole.member,
+                          onTap: () =>
+                              setState(() => _roleFilter = UserRole.member),
+                        ),
+                        const SizedBox(width: 8),
+                        _RoleFilterChip(
+                          label: 'Referral',
+                          selected: _roleFilter == UserRole.referral,
+                          onTap: () =>
+                              setState(() => _roleFilter = UserRole.referral),
+                        ),
+                      ],
+                    ),
                   ),
                 ],
               ),
@@ -554,7 +565,9 @@ class _UserCard extends StatelessWidget {
                 child: Icon(
                   isAdmin
                       ? Icons.verified_user_outlined
-                      : Icons.person_outline_rounded,
+                      : (user.role.isReferral
+                          ? Icons.share_outlined
+                          : Icons.person_outline_rounded),
                   size: 20,
                   color: isAdmin ? Colors.white : AppColors.obsidian,
                 ),

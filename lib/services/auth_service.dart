@@ -4,7 +4,7 @@ import 'package:crypto/crypto.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/user_model.dart';
-import 'd1_service.dart';
+import 'api_service.dart';
 
 class AuthException implements Exception {
   AuthException(this.message);
@@ -16,12 +16,13 @@ class AuthException implements Exception {
 }
 
 class AuthService {
-  AuthService({D1Service? d1Service}) : _d1Service = d1Service ?? D1Service();
+  AuthService({ApiService? apiService})
+      : _apiService = apiService ?? ApiService();
 
   static const _saltPrefix = 'cb3_salt:';
   static const _sessionKey = 'cb3_current_user';
 
-  final D1Service _d1Service;
+  final ApiService _apiService;
 
   static String hashPassword(String password) {
     final bytes = utf8.encode('$_saltPrefix$password');
@@ -39,12 +40,12 @@ class AuthService {
 
     final List<Map<String, dynamic>> rows;
     try {
-      rows = await _d1Service.query(
+      rows = await _apiService.query(
         'SELECT id, username, full_name, password_hash, role, is_active, created_at '
         'FROM users WHERE LOWER(username) = LOWER(?) LIMIT 1;',
         params: [cleanUsername],
       );
-    } on D1Exception catch (e) {
+    } on ApiException catch (e) {
       throw AuthException(e.message);
     }
 
@@ -53,7 +54,7 @@ class AuthService {
     }
 
     final row = rows.first;
-    final storedHash = (row['password_hash'] as String?) ?? '';
+    final storedHash = (row['password_hash'] ?? '').toString();
     final inputHash = hashPassword(password);
 
     if (storedHash != inputHash) {
@@ -104,11 +105,11 @@ class AuthService {
 
     final List<Map<String, dynamic>> rows;
     try {
-      rows = await _d1Service.query(
+      rows = await _apiService.query(
         'SELECT password_hash FROM users WHERE id = ? LIMIT 1;',
         params: [userId],
       );
-    } on D1Exception catch (e) {
+    } on ApiException catch (e) {
       throw AuthException(e.message);
     }
 
@@ -116,18 +117,18 @@ class AuthService {
       throw AuthException('Akun tidak ditemukan.');
     }
 
-    final storedHash = (rows.first['password_hash'] as String?) ?? '';
+    final storedHash = (rows.first['password_hash'] ?? '').toString();
     if (storedHash != hashPassword(currentPassword)) {
       throw AuthException('Password lama tidak sesuai.');
     }
 
     try {
-      await _d1Service.query(
-        'UPDATE users SET password_hash = ?, updated_at = datetime(\'now\') '
+      await _apiService.query(
+        'UPDATE users SET password_hash = ?, updated_at = UTC_TIMESTAMP() '
         'WHERE id = ?;',
         params: [hashPassword(newPassword), userId],
       );
-    } on D1Exception catch (e) {
+    } on ApiException catch (e) {
       throw AuthException(e.message);
     }
   }

@@ -52,8 +52,11 @@ class SalesHistoryModel {
     this.notes,
     this.attachmentUrl,
     this.attachmentName,
+    this.referralCommissionPercent = 0,
+    this.referralCommissionAmount = 0,
     required this.createdBy,
     this.createdByName,
+    this.createdByRole,
     this.transactionDate,
     this.createdAt,
   });
@@ -72,40 +75,51 @@ class SalesHistoryModel {
   final String? notes;
   final String? attachmentUrl;
   final String? attachmentName;
+  final double referralCommissionPercent;
+  final int referralCommissionAmount;
   final int createdBy;
   final String? createdByName;
+  final String? createdByRole;
   final String? transactionDate;
   final String? createdAt;
 
   bool get hasAttachment =>
       attachmentUrl != null && attachmentUrl!.trim().isNotEmpty;
 
+  bool get isReferralEntry =>
+      (createdByRole ?? '').toLowerCase().trim() == 'referral';
+
   factory SalesHistoryModel.fromMap(Map<String, dynamic> map) {
-    final rawProductType = map['product_type'] as String?;
+    final rawProductType = map['product_type']?.toString();
 
     return SalesHistoryModel(
-      id: (map['id'] as num).toInt(),
+      id: _parseInt(map['id']),
       entryType: HistoryEntryType.fromString(
-        (map['entry_type'] as String?) ?? 'order',
+        (map['entry_type'] ?? 'order').toString(),
       ),
-      productId: (map['product_id'] as num?)?.toInt(),
-      productName: _cleanNullable(map['product_name'] as String?),
+      productId:
+          map['product_id'] == null ? null : _parseInt(map['product_id']),
+      productName: _cleanNullable(map['product_name']?.toString()),
       productType: rawProductType != null && rawProductType.trim().isNotEmpty
           ? ProductType.fromString(rawProductType)
           : null,
-      quantity: (map['quantity'] as num?)?.toInt() ?? 1,
-      unit: _cleanNullable(map['unit'] as String?),
-      unitPrice: (map['unit_price'] as num?)?.toInt() ?? 0,
-      totalAmount: (map['total_amount'] as num?)?.toInt() ?? 0,
-      customerName: _cleanNullable(map['customer_name'] as String?),
-      customerPhone: _cleanNullable(map['customer_phone'] as String?),
-      notes: _cleanNullable(map['notes'] as String?),
-      attachmentUrl: _cleanNullable(map['attachment_url'] as String?),
-      attachmentName: _cleanNullable(map['attachment_name'] as String?),
-      createdBy: (map['created_by'] as num?)?.toInt() ?? 0,
-      createdByName: _cleanNullable(map['created_by_name'] as String?),
-      transactionDate: _cleanNullable(map['transaction_date'] as String?),
-      createdAt: _cleanNullable(map['created_at'] as String?),
+      quantity: _parseInt(map['quantity'], fallback: 1),
+      unit: _cleanNullable(map['unit']?.toString()),
+      unitPrice: _parseInt(map['unit_price']),
+      totalAmount: _parseInt(map['total_amount']),
+      customerName: _cleanNullable(map['customer_name']?.toString()),
+      customerPhone: _cleanNullable(map['customer_phone']?.toString()),
+      notes: _cleanNullable(map['notes']?.toString()),
+      attachmentUrl: _cleanNullable(map['attachment_url']?.toString()),
+      attachmentName: _cleanNullable(map['attachment_name']?.toString()),
+      referralCommissionPercent:
+          _parseDouble(map['referral_commission_percent']),
+      referralCommissionAmount: _parseInt(map['referral_commission_amount']),
+      createdBy: _parseInt(map['created_by']),
+      createdByName: _cleanNullable(map['created_by_name']?.toString()),
+      createdByRole: _cleanNullable(map['created_by_role']?.toString()),
+      transactionDate: _cleanNullable(map['transaction_date']?.toString()),
+      createdAt: _cleanNullable(map['created_at']?.toString()),
     );
   }
 
@@ -113,6 +127,16 @@ class SalesHistoryModel {
     if (value == null) return null;
     final trimmed = value.trim();
     return trimmed.isEmpty ? null : trimmed;
+  }
+
+  static int _parseInt(Object? value, {int fallback = 0}) {
+    if (value is num) return value.toInt();
+    return int.tryParse(value?.toString() ?? '') ?? fallback;
+  }
+
+  static double _parseDouble(Object? value) {
+    if (value is num) return value.toDouble();
+    return double.tryParse(value?.toString() ?? '') ?? 0.0;
   }
 
   static const _monthsId = [
@@ -150,7 +174,7 @@ class SalesHistoryModel {
     return parsed.toLocal();
   }
 
-  static String toSqliteUtc(DateTime localDateTime) {
+  static String toSqlUtc(DateTime localDateTime) {
     final u = localDateTime.toUtc();
     String two(int n) => n.toString().padLeft(2, '0');
     return '${u.year}-${two(u.month)}-${two(u.day)} '
@@ -184,12 +208,16 @@ class CustomerSuggestion {
   final String? lastOrderDate;
 
   factory CustomerSuggestion.fromMap(Map<String, dynamic> map) {
-    final rawPhone = (map['customer_phone'] as String?)?.trim();
+    final rawPhone = map['customer_phone']?.toString().trim();
+    final rawCount = map['order_count'];
+    final count = rawCount is num
+        ? rawCount.toInt()
+        : (int.tryParse(rawCount?.toString() ?? '') ?? 1);
     return CustomerSuggestion(
-      name: ((map['customer_name'] as String?) ?? '').trim(),
+      name: (map['customer_name'] ?? '').toString().trim(),
       phone: rawPhone == null || rawPhone.isEmpty ? null : rawPhone,
-      orderCount: (map['order_count'] as num?)?.toInt() ?? 1,
-      lastOrderDate: (map['last_order_date'] as String?)?.trim(),
+      orderCount: count,
+      lastOrderDate: map['last_order_date']?.toString().trim(),
     );
   }
 }

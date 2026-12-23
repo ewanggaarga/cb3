@@ -192,7 +192,7 @@ class _UserFormScreenState extends State<UserFormScreen> {
                           child: _RoleSelectorCard(
                             icon: Icons.verified_user_outlined,
                             title: 'Admin',
-                            subtitle: 'Akses penuh termasuk CMS & User',
+                            subtitle: 'Akses penuh',
                             selected: _selectedRole == UserRole.admin,
                             onTap: (_isSaving || _isEditingSelf)
                                 ? null
@@ -201,17 +201,31 @@ class _UserFormScreenState extends State<UserFormScreen> {
                                     ),
                           ),
                         ),
-                        const SizedBox(width: 12),
+                        const SizedBox(width: 8),
                         Expanded(
                           child: _RoleSelectorCard(
                             icon: Icons.person_outline_rounded,
                             title: 'Member',
-                            subtitle: 'Riwayat, catat, & analitik',
+                            subtitle: 'Catat & pantau',
                             selected: _selectedRole == UserRole.member,
                             onTap: (_isSaving || _isEditingSelf)
                                 ? null
                                 : () => setState(
                                       () => _selectedRole = UserRole.member,
+                                    ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: _RoleSelectorCard(
+                            icon: Icons.share_outlined,
+                            title: 'Referral',
+                            subtitle: 'Riwayat sendiri',
+                            selected: _selectedRole == UserRole.referral,
+                            onTap: (_isSaving || _isEditingSelf)
+                                ? null
+                                : () => setState(
+                                      () => _selectedRole = UserRole.referral,
                                     ),
                           ),
                         ),

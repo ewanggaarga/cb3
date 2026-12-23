@@ -46,6 +46,8 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
     super.dispose();
   }
 
+  bool get _isReferral => widget.currentUser.role.isReferral;
+
   Future<void> _loadHistory() async {
     setState(() {
       _isLoading = true;
@@ -53,7 +55,9 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
     });
 
     try {
-      final list = await _historyService.getHistory();
+      final list = await _historyService.getHistory(
+        createdByUserId: _isReferral ? widget.currentUser.id : null,
+      );
       if (!mounted) return;
       setState(() => _entries = list);
     } on SalesHistoryException catch (e) {
@@ -61,7 +65,7 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
       setState(() => _errorMessage = e.message);
     } catch (_) {
       if (!mounted) return;
-      setState(() => _errorMessage = 'Gagal memuat riwayat dari Cloudflare D1.');
+      setState(() => _errorMessage = 'Gagal memuat riwayat dari database.');
     } finally {
       if (mounted) {
         setState(() => _isLoading = false);
@@ -96,6 +100,10 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
       .fold(0, (sum, e) => sum + e.totalAmount);
 
   int get _netBalance => _totalOrder + _totalCapital - _totalWd;
+
+  int get _totalReferralCommission => _entries
+      .where((e) => e.entryType == HistoryEntryType.order)
+      .fold(0, (sum, e) => sum + e.referralCommissionAmount);
 
   Future<void> _openForm({SalesHistoryModel? entry}) async {
     HapticFeedback.lightImpact();
@@ -398,50 +406,88 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
             Container(
               color: AppColors.obsidian,
               padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Saldo Bersih',
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: Colors.white60,
+              child: _isReferral
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Total Komisi Referral Anda',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: Colors.white60,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          ProductModel.formatRupiah(_totalReferralCommission),
+                          style: theme.textTheme.headlineSmall?.copyWith(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: _MiniSummaryTile(
+                                label: 'Omzet Closing Anda',
+                                value: ProductModel.formatRupiah(_totalOrder),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: _MiniSummaryTile(
+                                label: 'Total Closing',
+                                value: '${_entries.length} transaksi',
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    )
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Saldo Bersih',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: Colors.white60,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          ProductModel.formatRupiah(_netBalance),
+                          style: theme.textTheme.headlineSmall?.copyWith(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: _MiniSummaryTile(
+                                label: 'Closing',
+                                value: ProductModel.formatRupiah(_totalOrder),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: _MiniSummaryTile(
+                                label: 'Modal',
+                                value: ProductModel.formatRupiah(_totalCapital),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: _MiniSummaryTile(
+                                label: 'WD',
+                                value: ProductModel.formatRupiah(_totalWd),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                     ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    ProductModel.formatRupiah(_netBalance),
-                    style: theme.textTheme.headlineSmall?.copyWith(
-                      color: Colors.white,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _MiniSummaryTile(
-                          label: 'Closing',
-                          value: ProductModel.formatRupiah(_totalOrder),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: _MiniSummaryTile(
-                          label: 'Modal',
-                          value: ProductModel.formatRupiah(_totalCapital),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: _MiniSummaryTile(
-                          label: 'WD',
-                          value: ProductModel.formatRupiah(_totalWd),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 14, 20, 8),
@@ -467,43 +513,46 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
                             ),
                     ),
                   ),
-                  const SizedBox(height: 10),
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: [
-                        _HistoryFilterChip(
-                          label: 'Semua',
-                          selected: _filterType == null,
-                          onTap: () => setState(() => _filterType = null),
-                        ),
-                        const SizedBox(width: 8),
-                        _HistoryFilterChip(
-                          label: 'Order / Closing',
-                          selected: _filterType == HistoryEntryType.order,
-                          onTap: () => setState(
-                            () => _filterType = HistoryEntryType.order,
+                  if (!_isReferral) ...[
+                    const SizedBox(height: 10),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          _HistoryFilterChip(
+                            label: 'Semua',
+                            selected: _filterType == null,
+                            onTap: () => setState(() => _filterType = null),
                           ),
-                        ),
-                        const SizedBox(width: 8),
-                        _HistoryFilterChip(
-                          label: 'Tambah Modal',
-                          selected: _filterType == HistoryEntryType.capitalIn,
-                          onTap: () => setState(
-                            () => _filterType = HistoryEntryType.capitalIn,
+                          const SizedBox(width: 8),
+                          _HistoryFilterChip(
+                            label: 'Order / Closing',
+                            selected: _filterType == HistoryEntryType.order,
+                            onTap: () => setState(
+                              () => _filterType = HistoryEntryType.order,
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 8),
-                        _HistoryFilterChip(
-                          label: 'WD',
-                          selected: _filterType == HistoryEntryType.withdrawal,
-                          onTap: () => setState(
-                            () => _filterType = HistoryEntryType.withdrawal,
+                          const SizedBox(width: 8),
+                          _HistoryFilterChip(
+                            label: 'Tambah Modal',
+                            selected: _filterType == HistoryEntryType.capitalIn,
+                            onTap: () => setState(
+                              () => _filterType = HistoryEntryType.capitalIn,
+                            ),
                           ),
-                        ),
-                      ],
+                          const SizedBox(width: 8),
+                          _HistoryFilterChip(
+                            label: 'WD',
+                            selected:
+                                _filterType == HistoryEntryType.withdrawal,
+                            onTap: () => setState(
+                              () => _filterType = HistoryEntryType.withdrawal,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
+                  ],
                 ],
               ),
             ),
@@ -849,6 +898,24 @@ class _HistoryCard extends StatelessWidget {
                   ),
                 ),
               ],
+            ),
+          ],
+          if (entry.isReferralEntry && entry.entryType.isOrder) ...[
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF0FDF4),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(
+                'Komisi Referral (${ProductModel.formatPercent(entry.referralCommissionPercent)}): '
+                '${ProductModel.formatRupiah(entry.referralCommissionAmount)}',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: AppColors.success,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
             ),
           ],
           const SizedBox(height: 10),

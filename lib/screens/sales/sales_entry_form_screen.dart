@@ -95,7 +95,9 @@ class _SalesEntryFormScreenState extends State<SalesEntryFormScreen> {
     _driveUploadService = widget._driveUploadService ?? DriveUploadService();
 
     final existing = widget.existingEntry;
-    _entryType = existing?.entryType ?? widget.initialEntryType;
+    _entryType = widget.currentUser.role.isReferral
+        ? HistoryEntryType.order
+        : (existing?.entryType ?? widget.initialEntryType);
     _selectedDate = SalesHistoryModel.parseDate(
           existing?.transactionDate ?? existing?.createdAt,
         ) ??
@@ -194,6 +196,8 @@ class _SalesEntryFormScreenState extends State<SalesEntryFormScreen> {
           await _historyService.getCustomerSuggestionsByProduct(
         productId: product.id,
         productName: product.name,
+        createdByUserId:
+            widget.currentUser.role.isReferral ? widget.currentUser.id : null,
       );
       if (!mounted) return;
       if (_selectedProduct?.id == product.id &&
@@ -539,7 +543,7 @@ class _SalesEntryFormScreenState extends State<SalesEntryFormScreen> {
         attachmentName = uploaded.name;
       }
 
-      setState(() => _statusMessage = 'Menyimpan riwayat ke Cloudflare D1...');
+      setState(() => _statusMessage = 'Menyimpan riwayat ke database...');
 
       final isOrder = _entryType.isOrder;
       final qty = isOrder
@@ -549,6 +553,16 @@ class _SalesEntryFormScreenState extends State<SalesEntryFormScreen> {
           ? (int.tryParse(_unitPriceController.text.trim()) ?? 0)
           : (int.tryParse(_amountController.text.trim()) ?? 0);
       final totalAmount = isOrder ? qty * unitPrice : unitPrice;
+      final isReferralOrder = isOrder &&
+          (widget.isEditing
+              ? widget.existingEntry!.isReferralEntry
+              : widget.currentUser.role.isReferral);
+      final commissionPct = isReferralOrder
+          ? (_selectedProduct?.referralCommissionPercent ?? 0.0)
+          : 0.0;
+      final commissionAmt = isReferralOrder
+          ? ((totalAmount * commissionPct) / 100).round()
+          : 0;
 
       if (widget.isEditing) {
         await _historyService.updateEntry(
@@ -565,6 +579,8 @@ class _SalesEntryFormScreenState extends State<SalesEntryFormScreen> {
           attachmentUrl: attachmentUrl,
           attachmentName: attachmentName,
           transactionDate: _selectedDate,
+          referralCommissionPercent: commissionPct,
+          referralCommissionAmount: commissionAmt,
         );
       } else {
         await _historyService.createEntry(
@@ -582,6 +598,9 @@ class _SalesEntryFormScreenState extends State<SalesEntryFormScreen> {
           transactionDate: _selectedDate,
           createdBy: widget.currentUser.id,
           createdByName: widget.currentUser.fullName,
+          createdByRole: widget.currentUser.role.name,
+          referralCommissionPercent: commissionPct,
+          referralCommissionAmount: commissionAmt,
         );
       }
 
@@ -680,60 +699,65 @@ class _SalesEntryFormScreenState extends State<SalesEntryFormScreen> {
                       ),
                       const SizedBox(height: 16),
                     ],
-                    Text(
-                      'Jenis Pencatatan',
-                      style: theme.textTheme.labelLarge?.copyWith(
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.textPrimary,
+                    if (!widget.currentUser.role.isReferral) ...[
+                      Text(
+                        'Jenis Pencatatan',
+                        style: theme.textTheme.labelLarge?.copyWith(
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.textPrimary,
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: _EntryTypeTile(
-                            icon: Icons.shopping_bag_outlined,
-                            label: 'Order /\nClosing',
-                            selected: _entryType == HistoryEntryType.order,
-                            onTap: _isSaving
-                                ? null
-                                : () => setState(() {
-                                      _entryType = HistoryEntryType.order;
-                                      _errorMessage = null;
-                                    }),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _EntryTypeTile(
+                              icon: Icons.shopping_bag_outlined,
+                              label: 'Order /\nClosing',
+                              selected: _entryType == HistoryEntryType.order,
+                              onTap: _isSaving
+                                  ? null
+                                  : () => setState(() {
+                                        _entryType = HistoryEntryType.order;
+                                        _errorMessage = null;
+                                      }),
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: _EntryTypeTile(
-                            icon: Icons.add_card_rounded,
-                            label: 'Tambah\nModal',
-                            selected: _entryType == HistoryEntryType.capitalIn,
-                            onTap: _isSaving
-                                ? null
-                                : () => setState(() {
-                                      _entryType = HistoryEntryType.capitalIn;
-                                      _errorMessage = null;
-                                    }),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: _EntryTypeTile(
+                              icon: Icons.add_card_rounded,
+                              label: 'Tambah\nModal',
+                              selected:
+                                  _entryType == HistoryEntryType.capitalIn,
+                              onTap: _isSaving
+                                  ? null
+                                  : () => setState(() {
+                                        _entryType = HistoryEntryType.capitalIn;
+                                        _errorMessage = null;
+                                      }),
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: _EntryTypeTile(
-                            icon: Icons.account_balance_wallet_outlined,
-                            label: 'WD /\nTarik Dana',
-                            selected: _entryType == HistoryEntryType.withdrawal,
-                            onTap: _isSaving
-                                ? null
-                                : () => setState(() {
-                                      _entryType = HistoryEntryType.withdrawal;
-                                      _errorMessage = null;
-                                    }),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: _EntryTypeTile(
+                              icon: Icons.account_balance_wallet_outlined,
+                              label: 'WD /\nTarik Dana',
+                              selected:
+                                  _entryType == HistoryEntryType.withdrawal,
+                              onTap: _isSaving
+                                  ? null
+                                  : () => setState(() {
+                                        _entryType =
+                                            HistoryEntryType.withdrawal;
+                                        _errorMessage = null;
+                                      }),
+                            ),
                           ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 16),
+                        ],
+                      ),
+                      const SizedBox(height: 16),
+                    ],
                     _buildDateSection(theme),
                     const SizedBox(height: 16),
                     if (isOrder)
@@ -1033,28 +1057,65 @@ class _SalesEntryFormScreenState extends State<SalesEntryFormScreen> {
               color: AppColors.obsidian,
               borderRadius: BorderRadius.circular(12),
             ),
-            child: Row(
+            child: Column(
               children: [
-                Text(
-                  'Total Closing',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: Colors.white70,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    ProductModel.formatRupiah(_computedOrderTotal),
-                    textAlign: TextAlign.right,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      color: Colors.white,
-                      fontWeight: FontWeight.w800,
+                Row(
+                  children: [
+                    Text(
+                      'Total Closing',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: Colors.white70,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
-                  ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        ProductModel.formatRupiah(_computedOrderTotal),
+                        textAlign: TextAlign.right,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
+                if (widget.currentUser.role.isReferral) ...[
+                  const SizedBox(height: 8),
+                  Divider(color: Colors.white.withOpacity(0.14), height: 1),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Text(
+                        'Komisi Referral (${selected.formattedReferralCommission})',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: Colors.white70,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          ProductModel.formatRupiah(
+                            selected.calculateReferralCommission(
+                              _computedOrderTotal,
+                            ),
+                          ),
+                          textAlign: TextAlign.right,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            color: const Color(0xFF4ADE80),
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
               ],
             ),
           ),

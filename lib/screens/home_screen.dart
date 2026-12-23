@@ -9,6 +9,7 @@ import 'admin/user_management_screen.dart';
 import 'analytics/analytics_screen.dart';
 import 'change_password_screen.dart';
 import 'login_screen.dart';
+import 'referral/referral_monitoring_screen.dart';
 import 'sales/sales_entry_form_screen.dart';
 import 'sales/sales_history_screen.dart';
 
@@ -143,6 +144,7 @@ class HomeScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isAdmin = user.role.isAdmin;
+    final isReferral = user.role.isReferral;
     final topPadding = MediaQuery.of(context).padding.top;
 
     final modules = isAdmin
@@ -150,7 +152,7 @@ class HomeScreen extends StatelessWidget {
             _ModuleItem(
               icon: Icons.inventory_2_outlined,
               title: 'Master Produk',
-              subtitle: 'Kelola produk barang & layanan',
+              subtitle: 'Kelola produk barang, layanan & komisi referral',
               onTap: () {
                 HapticFeedback.lightImpact();
                 Navigator.of(context).push(
@@ -174,6 +176,19 @@ class HomeScreen extends StatelessWidget {
               },
             ),
             _ModuleItem(
+              icon: Icons.share_outlined,
+              title: 'Monitoring Referral',
+              subtitle: 'Pantau performa closing & komisi user referral',
+              onTap: () {
+                HapticFeedback.lightImpact();
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => const ReferralMonitoringScreen(),
+                  ),
+                );
+              },
+            ),
+            _ModuleItem(
               icon: Icons.bar_chart_rounded,
               title: 'Laporan & Analitik',
               subtitle: 'Ringkasan omzet, tren, & analitik per produk',
@@ -189,7 +204,7 @@ class HomeScreen extends StatelessWidget {
             _ModuleItem(
               icon: Icons.manage_accounts_outlined,
               title: 'Kelola Pengguna',
-              subtitle: 'Atur akun Admin & Member CB3',
+              subtitle: 'Atur akun Admin, Member & Referral CB3',
               onTap: () {
                 HapticFeedback.lightImpact();
                 Navigator.of(context).push(
@@ -200,47 +215,76 @@ class HomeScreen extends StatelessWidget {
               },
             ),
           ]
-        : [
-            _ModuleItem(
-              icon: Icons.point_of_sale_outlined,
-              title: 'Catat Riwayat',
-              subtitle: 'Input order/closing, tambah modal, atau WD',
-              onTap: () {
-                HapticFeedback.lightImpact();
-                Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => SalesEntryFormScreen(currentUser: user),
-                  ),
-                );
-              },
-            ),
-            _ModuleItem(
-              icon: Icons.history_rounded,
-              title: 'Riwayat Penjualan',
-              subtitle: 'Lihat & kelola seluruh histori transaksi',
-              onTap: () {
-                HapticFeedback.lightImpact();
-                Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => SalesHistoryScreen(currentUser: user),
-                  ),
-                );
-              },
-            ),
-            _ModuleItem(
-              icon: Icons.bar_chart_rounded,
-              title: 'Laporan & Analitik',
-              subtitle: 'Ringkasan omzet, tren, & analitik per produk',
-              onTap: () {
-                HapticFeedback.lightImpact();
-                Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => const AnalyticsScreen(),
-                  ),
-                );
-              },
-            ),
-          ];
+        : isReferral
+            ? [
+                _ModuleItem(
+                  icon: Icons.receipt_long_outlined,
+                  title: 'Riwayat Penjualan',
+                  subtitle: 'Catat & pantau riwayat closing dan komisi Anda',
+                  onTap: () {
+                    HapticFeedback.lightImpact();
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => SalesHistoryScreen(currentUser: user),
+                      ),
+                    );
+                  },
+                ),
+              ]
+            : [
+                _ModuleItem(
+                  icon: Icons.point_of_sale_outlined,
+                  title: 'Catat Riwayat',
+                  subtitle: 'Input order/closing, tambah modal, atau WD',
+                  onTap: () {
+                    HapticFeedback.lightImpact();
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => SalesEntryFormScreen(currentUser: user),
+                      ),
+                    );
+                  },
+                ),
+                _ModuleItem(
+                  icon: Icons.history_rounded,
+                  title: 'Riwayat Penjualan',
+                  subtitle: 'Lihat & kelola seluruh histori transaksi',
+                  onTap: () {
+                    HapticFeedback.lightImpact();
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => SalesHistoryScreen(currentUser: user),
+                      ),
+                    );
+                  },
+                ),
+                _ModuleItem(
+                  icon: Icons.share_outlined,
+                  title: 'Monitoring Referral',
+                  subtitle: 'Pantau performa closing & komisi user referral',
+                  onTap: () {
+                    HapticFeedback.lightImpact();
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => const ReferralMonitoringScreen(),
+                      ),
+                    );
+                  },
+                ),
+                _ModuleItem(
+                  icon: Icons.bar_chart_rounded,
+                  title: 'Laporan & Analitik',
+                  subtitle: 'Ringkasan omzet, tren, & analitik per produk',
+                  onTap: () {
+                    HapticFeedback.lightImpact();
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => const AnalyticsScreen(),
+                      ),
+                    );
+                  },
+                ),
+              ];
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: const SystemUiOverlayStyle(
@@ -412,7 +456,7 @@ class HomeScreen extends StatelessWidget {
                         const SizedBox(width: 10),
                         Expanded(
                           child: Text(
-                            'Terhubung ke Cloudflare D1 (cb3)',
+                            'Terhubung ke MySQL / MariaDB (cb3)',
                             style: theme.textTheme.bodySmall?.copyWith(
                               color: AppColors.textPrimary,
                               fontWeight: FontWeight.w600,
@@ -442,7 +486,9 @@ class HomeScreen extends StatelessWidget {
                   Text(
                     isAdmin
                         ? 'Akses penuh administrator untuk mengelola sistem CB3.'
-                        : 'Akses member untuk mencatat dan memantau penjualan.',
+                        : (isReferral
+                            ? 'Akses referral untuk mencatat dan memantau riwayat penjualan Anda sendiri.'
+                            : 'Akses member untuk mencatat dan memantau penjualan.'),
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: AppColors.textSecondary,
                     ),

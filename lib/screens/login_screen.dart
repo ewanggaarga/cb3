@@ -265,7 +265,7 @@ class _LoginScreenState extends State<LoginScreen>
             ),
             const SizedBox(height: 6),
             Text(
-              'Masuk menggunakan akun Admin atau Member Anda untuk melanjutkan.',
+              'Masuk menggunakan akun Admin, Member, atau Referral Anda untuk melanjutkan.',
               style: theme.textTheme.bodyMedium?.copyWith(
                 color: AppColors.textSecondary,
                 height: 1.4,

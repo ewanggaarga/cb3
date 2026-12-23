@@ -35,6 +35,7 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
   late final TextEditingController _costPriceController;
   late final TextEditingController _stockController;
   late final TextEditingController _unitController;
+  late final TextEditingController _referralCommissionController;
   late final TextEditingController _descriptionController;
 
   late bool _isActive;
@@ -64,6 +65,13 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
     _unitController = TextEditingController(
       text: existing?.unit ?? _selectedType.defaultUnit,
     );
+    _referralCommissionController = TextEditingController(
+      text: existing != null && existing.referralCommissionPercent > 0
+          ? existing.referralCommissionPercent
+              .toStringAsFixed(2)
+              .replaceFirst(RegExp(r'\.?0+$'), '')
+          : '0',
+    );
     _descriptionController = TextEditingController(
       text: existing?.description ?? '',
     );
@@ -80,6 +88,7 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
     _costPriceController.dispose();
     _stockController.dispose();
     _unitController.dispose();
+    _referralCommissionController.dispose();
     _descriptionController.dispose();
     super.dispose();
   }
@@ -116,6 +125,10 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
     final stock =
         isService ? 0 : (int.tryParse(_stockController.text.trim()) ?? 0);
     final unit = isService ? ProductType.service.defaultUnit : _unitController.text;
+    final referralCommission = double.tryParse(
+          _referralCommissionController.text.trim().replaceAll(',', '.'),
+        ) ??
+        0.0;
 
     try {
       if (widget.isEditing) {
@@ -129,6 +142,7 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
           costPrice: costPrice,
           stock: stock,
           unit: unit,
+          referralCommissionPercent: referralCommission,
           description: _descriptionController.text,
           isActive: _isActive,
         );
@@ -142,6 +156,7 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
           costPrice: costPrice,
           stock: stock,
           unit: unit,
+          referralCommissionPercent: referralCommission,
           description: _descriptionController.text,
           isActive: _isActive,
           createdBy: widget.currentUser.id,
@@ -489,6 +504,43 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
                           ],
                         ),
                       ),
+                    const SizedBox(height: 16),
+                    _FormSectionCard(
+                      title: 'Aturan Komisi Referral',
+                      children: [
+                        const _FieldLabel('Komisi Referral (%)'),
+                        const SizedBox(height: 8),
+                        TextFormField(
+                          controller: _referralCommissionController,
+                          enabled: !_isSaving,
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          textInputAction: TextInputAction.next,
+                          inputFormatters: [
+                            FilteringTextInputFormatter.allow(
+                              RegExp(r'[0-9.,]'),
+                            ),
+                          ],
+                          decoration: const InputDecoration(
+                            hintText: '0',
+                            suffixText: '%',
+                            helperText:
+                                'Persentase komisi untuk user role Referral saat closing produk/layanan ini (0–100%).',
+                            helperMaxLines: 2,
+                          ),
+                          validator: (value) {
+                            final raw = (value ?? '').trim().replaceAll(',', '.');
+                            if (raw.isEmpty) return null;
+                            final parsed = double.tryParse(raw);
+                            if (parsed == null || parsed < 0 || parsed > 100) {
+                              return 'Masukkan angka antara 0 sampai 100';
+                            }
+                            return null;
+                          },
+                        ),
+                      ],
+                    ),
                     const SizedBox(height: 16),
                     _FormSectionCard(
                       title: 'Detail Tambahan',

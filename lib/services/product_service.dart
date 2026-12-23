@@ -1,5 +1,5 @@
 import '../models/product_model.dart';
-import 'd1_service.dart';
+import 'api_service.dart';
 
 class ProductException implements Exception {
   ProductException(this.message);
@@ -11,10 +11,10 @@ class ProductException implements Exception {
 }
 
 class ProductService {
-  ProductService({D1Service? d1Service})
-      : _d1Service = d1Service ?? D1Service();
+  ProductService({ApiService? apiService})
+      : _apiService = apiService ?? ApiService();
 
-  final D1Service _d1Service;
+  final ApiService _apiService;
 
   Future<List<ProductModel>> getProducts({
     ProductType? type,
@@ -41,13 +41,14 @@ class ProductService {
     final whereClause = where.isEmpty ? '' : 'WHERE ${where.join(' AND ')}';
     final sql =
         'SELECT id, sku, name, type, category, price, cost_price, stock, unit, '
-        'description, is_active, created_by, created_at, updated_at '
+        'referral_commission_percent, description, is_active, created_by, '
+        'created_at, updated_at '
         'FROM products $whereClause ORDER BY updated_at DESC, id DESC;';
 
     try {
-      final rows = await _d1Service.query(sql, params: params);
+      final rows = await _apiService.query(sql, params: params);
       return rows.map(ProductModel.fromMap).toList(growable: false);
-    } on D1Exception catch (e) {
+    } on ApiException catch (e) {
       throw ProductException(e.message);
     }
   }
@@ -61,6 +62,7 @@ class ProductService {
     int costPrice = 0,
     int stock = 0,
     required String unit,
+    double referralCommissionPercent = 0,
     String? description,
     bool isActive = true,
     int? createdBy,
@@ -72,16 +74,17 @@ class ProductService {
 
     final cleanSku = sku?.trim();
     final cleanCategory = category?.trim();
-    final cleanUnit =
-        unit.trim().isEmpty ? type.defaultUnit : unit.trim();
+    final cleanUnit = unit.trim().isEmpty ? type.defaultUnit : unit.trim();
     final cleanDesc = description?.trim();
     final normalizedStock = type.isService ? 0 : stock;
+    final clampedCommission = referralCommissionPercent.clamp(0.0, 100.0);
 
     try {
-      await _d1Service.query(
+      await _apiService.query(
         'INSERT INTO products '
-        '(sku, name, type, category, price, cost_price, stock, unit, description, is_active, created_by) '
-        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);',
+        '(sku, name, type, category, price, cost_price, stock, unit, '
+        'referral_commission_percent, description, is_active, created_by) '
+        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);',
         params: [
           cleanSku == null || cleanSku.isEmpty ? null : cleanSku,
           cleanName,
@@ -91,14 +94,16 @@ class ProductService {
           costPrice,
           normalizedStock,
           cleanUnit,
+          clampedCommission,
           cleanDesc == null || cleanDesc.isEmpty ? null : cleanDesc,
           isActive ? 1 : 0,
           createdBy,
         ],
       );
-    } on D1Exception catch (e) {
-      if (e.message.toLowerCase().contains('unique') &&
-          e.message.toLowerCase().contains('sku')) {
+    } on ApiException catch (e) {
+      final lower = e.message.toLowerCase();
+      if ((lower.contains('duplicate') || lower.contains('unique')) &&
+          lower.contains('sku')) {
         throw ProductException('SKU sudah digunakan oleh produk lain.');
       }
       throw ProductException(e.message);
@@ -115,6 +120,7 @@ class ProductService {
     int costPrice = 0,
     int stock = 0,
     required String unit,
+    double referralCommissionPercent = 0,
     String? description,
     required bool isActive,
   }) async {
@@ -125,17 +131,17 @@ class ProductService {
 
     final cleanSku = sku?.trim();
     final cleanCategory = category?.trim();
-    final cleanUnit =
-        unit.trim().isEmpty ? type.defaultUnit : unit.trim();
+    final cleanUnit = unit.trim().isEmpty ? type.defaultUnit : unit.trim();
     final cleanDesc = description?.trim();
     final normalizedStock = type.isService ? 0 : stock;
+    final clampedCommission = referralCommissionPercent.clamp(0.0, 100.0);
 
     try {
-      await _d1Service.query(
+      await _apiService.query(
         'UPDATE products SET '
         'sku = ?, name = ?, type = ?, category = ?, price = ?, cost_price = ?, '
-        'stock = ?, unit = ?, description = ?, is_active = ?, '
-        'updated_at = datetime(\'now\') '
+        'stock = ?, unit = ?, referral_commission_percent = ?, description = ?, '
+        'is_active = ?, updated_at = UTC_TIMESTAMP() '
         'WHERE id = ?;',
         params: [
           cleanSku == null || cleanSku.isEmpty ? null : cleanSku,
@@ -146,14 +152,16 @@ class ProductService {
           costPrice,
           normalizedStock,
           cleanUnit,
+          clampedCommission,
           cleanDesc == null || cleanDesc.isEmpty ? null : cleanDesc,
           isActive ? 1 : 0,
           id,
         ],
       );
-    } on D1Exception catch (e) {
-      if (e.message.toLowerCase().contains('unique') &&
-          e.message.toLowerCase().contains('sku')) {
+    } on ApiException catch (e) {
+      final lower = e.message.toLowerCase();
+      if ((lower.contains('duplicate') || lower.contains('unique')) &&
+          lower.contains('sku')) {
         throw ProductException('SKU sudah digunakan oleh produk lain.');
       }
       throw ProductException(e.message);
@@ -162,23 +170,23 @@ class ProductService {
 
   Future<void> toggleActive(int id, bool isActive) async {
     try {
-      await _d1Service.query(
-        'UPDATE products SET is_active = ?, updated_at = datetime(\'now\') '
+      await _apiService.query(
+        'UPDATE products SET is_active = ?, updated_at = UTC_TIMESTAMP() '
         'WHERE id = ?;',
         params: [isActive ? 1 : 0, id],
       );
-    } on D1Exception catch (e) {
+    } on ApiException catch (e) {
       throw ProductException(e.message);
     }
   }
 
   Future<void> deleteProduct(int id) async {
     try {
-      await _d1Service.query(
+      await _apiService.query(
         'DELETE FROM products WHERE id = ?;',
         params: [id],
       );
-    } on D1Exception catch (e) {
+    } on ApiException catch (e) {
       throw ProductException(e.message);
     }
   }

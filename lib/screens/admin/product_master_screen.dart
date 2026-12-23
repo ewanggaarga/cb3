@@ -64,7 +64,7 @@ class _ProductMasterScreenState extends State<ProductMasterScreen> {
     } catch (_) {
       if (!mounted) return;
       setState(() {
-        _errorMessage = 'Gagal memuat data produk dari Cloudflare D1.';
+        _errorMessage = 'Gagal memuat data produk dari database.';
       });
     } finally {
       if (mounted) {
@@ -187,7 +187,7 @@ class _ProductMasterScreenState extends State<ProductMasterScreen> {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  'Produk "${product.name}" akan dihapus permanen dari database Cloudflare D1.',
+                  'Produk "${product.name}" akan dihapus permanen dari database.',
                   style: theme.textTheme.bodyMedium?.copyWith(
                     color: AppColors.textSecondary,
                   ),
@@ -676,6 +676,13 @@ class _ProductCard extends StatelessWidget {
                                   ? const Color(0xFFF0FDF4)
                                   : AppColors.inputFill,
                             ),
+                            if (product.referralCommissionPercent > 0)
+                              _MiniBadge(
+                                label:
+                                    'REFERRAL ${product.formattedReferralCommission}',
+                                textColor: AppColors.obsidian,
+                                bgColor: const Color(0xFFE4E4E7),
+                              ),
                           ],
                         ),
                       ],

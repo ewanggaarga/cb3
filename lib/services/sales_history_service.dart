@@ -1,6 +1,6 @@
 import '../models/product_model.dart';
 import '../models/sales_history_model.dart';
-import 'd1_service.dart';
+import 'api_service.dart';
 
 class SalesHistoryException implements Exception {
   SalesHistoryException(this.message);
@@ -12,30 +12,41 @@ class SalesHistoryException implements Exception {
 }
 
 class SalesHistoryService {
-  SalesHistoryService({D1Service? d1Service})
-      : _d1Service = d1Service ?? D1Service();
+  SalesHistoryService({ApiService? apiService})
+      : _apiService = apiService ?? ApiService();
 
-  final D1Service _d1Service;
+  final ApiService _apiService;
 
   Future<List<SalesHistoryModel>> getHistory({
     HistoryEntryType? entryType,
     String? search,
+    int? createdByUserId,
+    bool onlyReferral = false,
   }) async {
     final where = <String>[];
     final params = <Object?>[];
 
     if (entryType != null) {
-      where.add('entry_type = ?');
+      where.add('s.entry_type = ?');
       params.add(entryType.dbValue);
+    }
+
+    if (createdByUserId != null) {
+      where.add('s.created_by = ?');
+      params.add(createdByUserId);
+    }
+
+    if (onlyReferral) {
+      where.add('(s.created_by_role = \'referral\' OR u.role = \'referral\')');
     }
 
     final cleanSearch = search?.trim() ?? '';
     if (cleanSearch.isNotEmpty) {
       where.add(
-        '(LOWER(COALESCE(product_name, \'\')) LIKE LOWER(?) '
-        'OR LOWER(COALESCE(customer_name, \'\')) LIKE LOWER(?) '
-        'OR LOWER(COALESCE(customer_phone, \'\')) LIKE LOWER(?) '
-        'OR LOWER(COALESCE(notes, \'\')) LIKE LOWER(?))',
+        '(LOWER(COALESCE(s.product_name, \'\')) LIKE LOWER(?) '
+        'OR LOWER(COALESCE(s.customer_name, \'\')) LIKE LOWER(?) '
+        'OR LOWER(COALESCE(s.customer_phone, \'\')) LIKE LOWER(?) '
+        'OR LOWER(COALESCE(s.notes, \'\')) LIKE LOWER(?))',
       );
       final pattern = '%$cleanSearch%';
       params.addAll([pattern, pattern, pattern, pattern]);
@@ -43,26 +54,34 @@ class SalesHistoryService {
 
     final whereClause = where.isEmpty ? '' : 'WHERE ${where.join(' AND ')}';
     final sql =
-        'SELECT id, entry_type, product_id, product_name, product_type, '
-        'quantity, unit, unit_price, total_amount, customer_name, '
-        'customer_phone, notes, attachment_url, attachment_name, '
-        'created_by, created_by_name, transaction_date, created_at '
-        'FROM sales_history $whereClause '
-        'ORDER BY transaction_date DESC, id DESC;';
+        'SELECT s.id, s.entry_type, s.product_id, s.product_name, s.product_type, '
+        's.quantity, s.unit, s.unit_price, s.total_amount, s.customer_name, '
+        's.customer_phone, s.notes, s.attachment_url, s.attachment_name, '
+        's.referral_commission_percent, s.referral_commission_amount, '
+        's.created_by, COALESCE(s.created_by_name, u.full_name) AS created_by_name, '
+        'COALESCE(u.role, s.created_by_role) AS created_by_role, '
+        's.transaction_date, s.created_at '
+        'FROM sales_history s '
+        'LEFT JOIN users u ON u.id = s.created_by '
+        '$whereClause '
+        'ORDER BY s.transaction_date DESC, s.id DESC;';
 
     try {
-      final rows = await _d1Service.query(sql, params: params);
+      final rows = await _apiService.query(sql, params: params);
       return rows.map(SalesHistoryModel.fromMap).toList(growable: false);
-    } on D1Exception catch (e) {
+    } on ApiException catch (e) {
       throw SalesHistoryException(e.message);
     }
   }
 
   /// Mengambil daftar customer unik dari riwayat order sebelumnya
   /// berdasarkan Master Barang / Layanan yang dipilih untuk auto-fill.
+  /// Jika [createdByUserId] diisi (khusus role referral), hanya mengambil
+  /// riwayat customer milik user referral ybs.
   Future<List<CustomerSuggestion>> getCustomerSuggestionsByProduct({
     int? productId,
     String? productName,
+    int? createdByUserId,
   }) async {
     final hasId = productId != null && productId > 0;
     final cleanName = productName?.trim() ?? '';
@@ -73,28 +92,36 @@ class SalesHistoryService {
     final whereProduct = hasId
         ? '(product_id = ? OR (product_id IS NULL AND LOWER(TRIM(COALESCE(product_name, \'\'))) = LOWER(TRIM(?))))'
         : 'LOWER(TRIM(COALESCE(product_name, \'\'))) = LOWER(TRIM(?))';
-    final params = hasId ? <Object?>[productId, cleanName] : <Object?>[cleanName];
+    final params =
+        hasId ? <Object?>[productId, cleanName] : <Object?>[cleanName];
+
+    var userFilter = '';
+    if (createdByUserId != null) {
+      userFilter = 'AND created_by = ? ';
+      params.add(createdByUserId);
+    }
 
     final sql =
         'SELECT MAX(TRIM(customer_name)) AS customer_name, '
-        'NULLIF(TRIM(COALESCE(customer_phone, \'\')), \'\') AS customer_phone, '
+        'MAX(NULLIF(TRIM(COALESCE(customer_phone, \'\')), \'\')) AS customer_phone, '
         'COUNT(*) AS order_count, '
         'MAX(transaction_date) AS last_order_date '
         'FROM sales_history '
         'WHERE entry_type = \'order\' '
         'AND TRIM(COALESCE(customer_name, \'\')) != \'\' '
         'AND $whereProduct '
+        '$userFilter'
         'GROUP BY LOWER(TRIM(customer_name)), TRIM(COALESCE(customer_phone, \'\')) '
         'ORDER BY last_order_date DESC, order_count DESC '
         'LIMIT 50;';
 
     try {
-      final rows = await _d1Service.query(sql, params: params);
+      final rows = await _apiService.query(sql, params: params);
       return rows
           .map(CustomerSuggestion.fromMap)
           .where((c) => c.name.isNotEmpty)
           .toList(growable: false);
-    } on D1Exception catch (e) {
+    } on ApiException catch (e) {
       throw SalesHistoryException(e.message);
     }
   }
@@ -114,6 +141,9 @@ class SalesHistoryService {
     DateTime? transactionDate,
     required int createdBy,
     required String createdByName,
+    String createdByRole = 'member',
+    double? referralCommissionPercent,
+    int? referralCommissionAmount,
   }) async {
     if (totalAmount <= 0) {
       throw SalesHistoryException('Nominal transaksi harus lebih dari Rp 0.');
@@ -123,16 +153,28 @@ class SalesHistoryService {
     final cleanCustomerPhone = customerPhone?.trim();
     final cleanNotes = notes?.trim();
     final cleanUnit = unit?.trim();
-    final sqliteDate =
-        SalesHistoryModel.toSqliteUtc(transactionDate ?? DateTime.now());
+    final sqlDate =
+        SalesHistoryModel.toSqlUtc(transactionDate ?? DateTime.now());
+
+    final isReferralOrder =
+        entryType.isOrder && createdByRole.toLowerCase().trim() == 'referral';
+    final resolvedPct = isReferralOrder
+        ? (referralCommissionPercent ?? product?.referralCommissionPercent ?? 0)
+        : 0.0;
+    final resolvedCommAmt = isReferralOrder
+        ? (referralCommissionAmount ??
+            ((totalAmount * resolvedPct) / 100).round())
+        : 0;
 
     try {
-      await _d1Service.query(
+      await _apiService.query(
         'INSERT INTO sales_history '
         '(entry_type, product_id, product_name, product_type, quantity, unit, '
         'unit_price, total_amount, customer_name, customer_phone, notes, '
-        'attachment_url, attachment_name, transaction_date, created_by, created_by_name) '
-        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);',
+        'attachment_url, attachment_name, referral_commission_percent, '
+        'referral_commission_amount, transaction_date, created_by, '
+        'created_by_name, created_by_role) '
+        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);',
         params: [
           entryType.dbValue,
           product?.id,
@@ -151,9 +193,12 @@ class SalesHistoryService {
           cleanNotes == null || cleanNotes.isEmpty ? null : cleanNotes,
           attachmentUrl,
           attachmentName,
-          sqliteDate,
+          resolvedPct,
+          resolvedCommAmt,
+          sqlDate,
           createdBy,
           createdByName,
+          createdByRole,
         ],
       );
 
@@ -162,13 +207,13 @@ class SalesHistoryService {
           product != null &&
           product.type.isGoods &&
           quantity > 0) {
-        await _d1Service.query(
-          'UPDATE products SET stock = MAX(0, stock - ?), '
-          'updated_at = datetime(\'now\') WHERE id = ?;',
+        await _apiService.query(
+          'UPDATE products SET stock = GREATEST(0, stock - ?), '
+          'updated_at = UTC_TIMESTAMP() WHERE id = ?;',
           params: [quantity, product.id],
         );
       }
-    } on D1Exception catch (e) {
+    } on ApiException catch (e) {
       throw SalesHistoryException(e.message);
     }
   }
@@ -187,6 +232,8 @@ class SalesHistoryService {
     String? attachmentUrl,
     String? attachmentName,
     DateTime? transactionDate,
+    double? referralCommissionPercent,
+    int? referralCommissionAmount,
   }) async {
     if (totalAmount <= 0) {
       throw SalesHistoryException('Nominal transaksi harus lebih dari Rp 0.');
@@ -196,10 +243,10 @@ class SalesHistoryService {
     final cleanCustomerPhone = customerPhone?.trim();
     final cleanNotes = notes?.trim();
     final cleanUnit = unit?.trim();
-    final sqliteDate = transactionDate != null
-        ? SalesHistoryModel.toSqliteUtc(transactionDate)
+    final sqlDate = transactionDate != null
+        ? SalesHistoryModel.toSqlUtc(transactionDate)
         : (previous.transactionDate ??
-            SalesHistoryModel.toSqliteUtc(DateTime.now()));
+            SalesHistoryModel.toSqlUtc(DateTime.now()));
 
     final resolvedProductId =
         entryType.isOrder ? (product?.id ?? previous.productId) : null;
@@ -210,14 +257,26 @@ class SalesHistoryService {
         : null;
     final resolvedQty = entryType.isOrder ? quantity : 1;
 
+    final isReferralOrder = entryType.isOrder && previous.isReferralEntry;
+    final resolvedPct = isReferralOrder
+        ? (referralCommissionPercent ??
+            product?.referralCommissionPercent ??
+            previous.referralCommissionPercent)
+        : 0.0;
+    final resolvedCommAmt = isReferralOrder
+        ? (referralCommissionAmount ??
+            ((totalAmount * resolvedPct) / 100).round())
+        : 0;
+
     try {
-      await _d1Service.query(
+      await _apiService.query(
         'UPDATE sales_history SET '
         'entry_type = ?, product_id = ?, product_name = ?, product_type = ?, '
         'quantity = ?, unit = ?, unit_price = ?, total_amount = ?, '
         'customer_name = ?, customer_phone = ?, notes = ?, '
-        'attachment_url = ?, attachment_name = ?, transaction_date = ?, '
-        'updated_at = datetime(\'now\') '
+        'attachment_url = ?, attachment_name = ?, '
+        'referral_commission_percent = ?, referral_commission_amount = ?, '
+        'transaction_date = ?, updated_at = UTC_TIMESTAMP() '
         'WHERE id = ?;',
         params: [
           entryType.dbValue,
@@ -237,7 +296,9 @@ class SalesHistoryService {
           cleanNotes == null || cleanNotes.isEmpty ? null : cleanNotes,
           attachmentUrl,
           attachmentName,
-          sqliteDate,
+          resolvedPct,
+          resolvedCommAmt,
+          sqlDate,
           previous.id,
         ],
       );
@@ -247,9 +308,9 @@ class SalesHistoryService {
           previous.productId != null &&
           previous.productType == ProductType.goods &&
           previous.quantity > 0) {
-        await _d1Service.query(
+        await _apiService.query(
           'UPDATE products SET stock = stock + ?, '
-          'updated_at = datetime(\'now\') WHERE id = ?;',
+          'updated_at = UTC_TIMESTAMP() WHERE id = ?;',
           params: [previous.quantity, previous.productId],
         );
       }
@@ -259,24 +320,24 @@ class SalesHistoryService {
           resolvedProductId != null &&
           resolvedProductType == ProductType.goods.dbValue &&
           resolvedQty > 0) {
-        await _d1Service.query(
-          'UPDATE products SET stock = MAX(0, stock - ?), '
-          'updated_at = datetime(\'now\') WHERE id = ?;',
+        await _apiService.query(
+          'UPDATE products SET stock = GREATEST(0, stock - ?), '
+          'updated_at = UTC_TIMESTAMP() WHERE id = ?;',
           params: [resolvedQty, resolvedProductId],
         );
       }
-    } on D1Exception catch (e) {
+    } on ApiException catch (e) {
       throw SalesHistoryException(e.message);
     }
   }
 
   Future<void> deleteEntry(int id) async {
     try {
-      await _d1Service.query(
+      await _apiService.query(
         'DELETE FROM sales_history WHERE id = ?;',
         params: [id],
       );
-    } on D1Exception catch (e) {
+    } on ApiException catch (e) {
       throw SalesHistoryException(e.message);
     }
   }

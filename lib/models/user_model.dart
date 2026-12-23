@@ -2,11 +2,13 @@ import 'dart:convert';
 
 enum UserRole {
   admin,
-  member;
+  member,
+  referral;
 
   static UserRole fromString(String value) {
     return switch (value.toLowerCase().trim()) {
       'admin' => UserRole.admin,
+      'referral' => UserRole.referral,
       _ => UserRole.member,
     };
   }
@@ -14,9 +16,12 @@ enum UserRole {
   String get label => switch (this) {
         UserRole.admin => 'Admin',
         UserRole.member => 'Member',
+        UserRole.referral => 'Referral',
       };
 
   bool get isAdmin => this == UserRole.admin;
+  bool get isMember => this == UserRole.member;
+  bool get isReferral => this == UserRole.referral;
 }
 
 class UserModel {
@@ -41,12 +46,12 @@ class UserModel {
     final active = rawActive == true || rawActive == 1 || rawActive == '1';
 
     return UserModel(
-      id: (map['id'] as num).toInt(),
-      username: map['username'] as String,
-      fullName: (map['full_name'] as String?) ?? (map['username'] as String),
-      role: UserRole.fromString((map['role'] as String?) ?? 'member'),
+      id: _parseInt(map['id']),
+      username: (map['username'] ?? '').toString(),
+      fullName: (map['full_name'] ?? map['username'] ?? '').toString(),
+      role: UserRole.fromString((map['role'] ?? 'member').toString()),
       isActive: active,
-      createdAt: map['created_at'] as String?,
+      createdAt: map['created_at']?.toString(),
     );
   }
 
@@ -65,4 +70,9 @@ class UserModel {
 
   factory UserModel.fromJson(String source) =>
       UserModel.fromMap(jsonDecode(source) as Map<String, dynamic>);
+
+  static int _parseInt(Object? value) {
+    if (value is num) return value.toInt();
+    return int.tryParse(value?.toString() ?? '') ?? 0;
+  }
 }

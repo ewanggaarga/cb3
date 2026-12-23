@@ -1,6 +1,6 @@
 import '../models/user_model.dart';
+import 'api_service.dart';
 import 'auth_service.dart';
-import 'd1_service.dart';
 
 class UserManagementException implements Exception {
   UserManagementException(this.message);
@@ -12,19 +12,27 @@ class UserManagementException implements Exception {
 }
 
 class UserService {
-  UserService({D1Service? d1Service}) : _d1Service = d1Service ?? D1Service();
+  UserService({ApiService? apiService})
+      : _apiService = apiService ?? ApiService();
 
-  final D1Service _d1Service;
+  final ApiService _apiService;
 
-  Future<List<UserModel>> getUsers() async {
+  Future<List<UserModel>> getUsers({UserRole? role}) async {
+    final whereClause = role != null ? 'WHERE role = ?' : '';
+    final params = role != null ? <Object?>[role.name] : const <Object?>[];
+
     try {
-      final rows = await _d1Service.query(
+      final rows = await _apiService.query(
         'SELECT id, username, full_name, role, is_active, created_at '
-        'FROM users '
-        'ORDER BY CASE WHEN role = \'admin\' THEN 0 ELSE 1 END, id ASC;',
+        'FROM users $whereClause '
+        'ORDER BY CASE role '
+        'WHEN \'admin\' THEN 0 '
+        'WHEN \'member\' THEN 1 '
+        'ELSE 2 END, id ASC;',
+        params: params,
       );
       return rows.map(UserModel.fromMap).toList(growable: false);
-    } on D1Exception catch (e) {
+    } on ApiException catch (e) {
       throw UserManagementException(e.message);
     }
   }
@@ -55,7 +63,7 @@ class UserService {
     final hash = AuthService.hashPassword(password);
 
     try {
-      await _d1Service.query(
+      await _apiService.query(
         'INSERT INTO users (username, full_name, password_hash, role, is_active) '
         'VALUES (?, ?, ?, ?, ?);',
         params: [
@@ -66,8 +74,9 @@ class UserService {
           isActive ? 1 : 0,
         ],
       );
-    } on D1Exception catch (e) {
-      if (e.message.toLowerCase().contains('unique')) {
+    } on ApiException catch (e) {
+      final lower = e.message.toLowerCase();
+      if (lower.contains('duplicate') || lower.contains('unique')) {
         throw UserManagementException(
           'Username "$cleanUsername" sudah digunakan.',
         );
@@ -105,9 +114,9 @@ class UserService {
     try {
       if (hasNewPassword) {
         final hash = AuthService.hashPassword(newPassword);
-        await _d1Service.query(
+        await _apiService.query(
           'UPDATE users SET username = ?, full_name = ?, password_hash = ?, '
-          'role = ?, is_active = ?, updated_at = datetime(\'now\') '
+          'role = ?, is_active = ?, updated_at = UTC_TIMESTAMP() '
           'WHERE id = ?;',
           params: [
             cleanUsername,
@@ -119,9 +128,9 @@ class UserService {
           ],
         );
       } else {
-        await _d1Service.query(
+        await _apiService.query(
           'UPDATE users SET username = ?, full_name = ?, role = ?, '
-          'is_active = ?, updated_at = datetime(\'now\') '
+          'is_active = ?, updated_at = UTC_TIMESTAMP() '
           'WHERE id = ?;',
           params: [
             cleanUsername,
@@ -132,8 +141,9 @@ class UserService {
           ],
         );
       }
-    } on D1Exception catch (e) {
-      if (e.message.toLowerCase().contains('unique')) {
+    } on ApiException catch (e) {
+      final lower = e.message.toLowerCase();
+      if (lower.contains('duplicate') || lower.contains('unique')) {
         throw UserManagementException(
           'Username "$cleanUsername" sudah digunakan.',
         );
@@ -144,23 +154,23 @@ class UserService {
 
   Future<void> toggleActive(int id, bool isActive) async {
     try {
-      await _d1Service.query(
-        'UPDATE users SET is_active = ?, updated_at = datetime(\'now\') '
+      await _apiService.query(
+        'UPDATE users SET is_active = ?, updated_at = UTC_TIMESTAMP() '
         'WHERE id = ?;',
         params: [isActive ? 1 : 0, id],
       );
-    } on D1Exception catch (e) {
+    } on ApiException catch (e) {
       throw UserManagementException(e.message);
     }
   }
 
   Future<void> deleteUser(int id) async {
     try {
-      await _d1Service.query(
+      await _apiService.query(
         'DELETE FROM users WHERE id = ?;',
         params: [id],
       );
-    } on D1Exception catch (e) {
+    } on ApiException catch (e) {
       throw UserManagementException(e.message);
     }
   }

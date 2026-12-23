@@ -75,11 +75,20 @@ void main() {
         'role': 'member',
         'is_active': 1,
       });
+      final referral = UserModel.fromMap({
+        'id': 3,
+        'username': 'ref01',
+        'full_name': 'Partner Referral',
+        'role': 'referral',
+        'is_active': 1,
+      });
 
       expect(admin.role, UserRole.admin);
       expect(admin.role.isAdmin, isTrue);
       expect(member.role, UserRole.member);
       expect(member.role.isAdmin, isFalse);
+      expect(referral.role, UserRole.referral);
+      expect(referral.role.isReferral, isTrue);
     });
 
     test('ProductModel parses goods and service and formats Rupiah', () {
@@ -103,6 +112,7 @@ void main() {
         'cost_price': 0,
         'stock': 0,
         'unit': 'jasa',
+        'referral_commission_percent': 12.5,
         'is_active': 1,
       });
 
@@ -110,6 +120,8 @@ void main() {
       expect(goods.type.label, 'Barang');
       expect(service.type, ProductType.service);
       expect(service.type.label, 'Layanan');
+      expect(service.formattedReferralCommission, '12.5%');
+      expect(service.calculateReferralCommission(200000), 25000);
       expect(ProductModel.formatRupiah(150000), 'Rp 150.000');
       expect(ProductModel.formatRupiah(1250000), 'Rp 1.250.000');
     });
@@ -209,6 +221,36 @@ void main() {
       expect(find.text('ADMIN'), findsOneWidget);
       expect(find.text('Master Produk'), findsOneWidget);
       expect(find.text('Riwayat Penjualan'), findsOneWidget);
+      expect(find.text('Monitoring Referral'), findsOneWidget);
+    });
+
+    testWidgets('HomeScreen for Referral user shows ONLY Riwayat Penjualan',
+        (tester) async {
+      tester.view.physicalSize = const Size(412, 915);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      const refUser = UserModel(
+        id: 3,
+        username: 'ref01',
+        fullName: 'Partner Referral',
+        role: UserRole.referral,
+        isActive: true,
+      );
+
+      await tester.pumpWidget(
+        CB3App(authService: AuthService(), initialUser: refUser),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Partner Referral'), findsOneWidget);
+      expect(find.text('REFERRAL'), findsOneWidget);
+      expect(find.text('Riwayat Penjualan'), findsOneWidget);
+      expect(find.text('Master Produk'), findsNothing);
+      expect(find.text('Monitoring Referral'), findsNothing);
+      expect(find.text('Laporan & Analitik'), findsNothing);
+      expect(find.text('Kelola Pengguna'), findsNothing);
     });
 
     testWidgets(

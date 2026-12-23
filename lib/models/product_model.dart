@@ -39,6 +39,7 @@ class ProductModel {
     required this.costPrice,
     required this.stock,
     required this.unit,
+    this.referralCommissionPercent = 0,
     this.description,
     required this.isActive,
     this.createdBy,
@@ -55,40 +56,57 @@ class ProductModel {
   final int costPrice;
   final int stock;
   final String unit;
+  final double referralCommissionPercent;
   final String? description;
   final bool isActive;
   final int? createdBy;
   final String? createdAt;
   final String? updatedAt;
 
+  String get formattedReferralCommission =>
+      formatPercent(referralCommissionPercent);
+
+  int calculateReferralCommission(int totalAmount) {
+    if (referralCommissionPercent <= 0 || totalAmount <= 0) return 0;
+    return ((totalAmount * referralCommissionPercent) / 100).round();
+  }
+
   factory ProductModel.fromMap(Map<String, dynamic> map) {
     final rawActive = map['is_active'];
     final active = rawActive == true || rawActive == 1 || rawActive == '1';
 
+    final rawSku = map['sku']?.toString().trim();
+    final rawCategory = map['category']?.toString().trim();
+    final rawUnit = map['unit']?.toString().trim();
+    final rawDesc = map['description']?.toString().trim();
+
     return ProductModel(
-      id: (map['id'] as num).toInt(),
-      sku: (map['sku'] as String?)?.trim().isEmpty == true
-          ? null
-          : map['sku'] as String?,
-      name: (map['name'] as String?) ?? '',
-      type: ProductType.fromString((map['type'] as String?) ?? 'goods'),
-      category: (map['category'] as String?)?.trim().isEmpty == true
-          ? null
-          : map['category'] as String?,
-      price: (map['price'] as num?)?.toInt() ?? 0,
-      costPrice: (map['cost_price'] as num?)?.toInt() ?? 0,
-      stock: (map['stock'] as num?)?.toInt() ?? 0,
-      unit: (map['unit'] as String?)?.trim().isNotEmpty == true
-          ? (map['unit'] as String).trim()
-          : 'pcs',
-      description: (map['description'] as String?)?.trim().isEmpty == true
-          ? null
-          : map['description'] as String?,
+      id: _parseInt(map['id']),
+      sku: rawSku == null || rawSku.isEmpty ? null : rawSku,
+      name: (map['name'] ?? '').toString(),
+      type: ProductType.fromString((map['type'] ?? 'goods').toString()),
+      category:
+          rawCategory == null || rawCategory.isEmpty ? null : rawCategory,
+      price: _parseInt(map['price']),
+      costPrice: _parseInt(map['cost_price']),
+      stock: _parseInt(map['stock']),
+      unit: rawUnit != null && rawUnit.isNotEmpty ? rawUnit : 'pcs',
+      referralCommissionPercent:
+          _parseDouble(map['referral_commission_percent']),
+      description: rawDesc == null || rawDesc.isEmpty ? null : rawDesc,
       isActive: active,
-      createdBy: (map['created_by'] as num?)?.toInt(),
-      createdAt: map['created_at'] as String?,
-      updatedAt: map['updated_at'] as String?,
+      createdBy:
+          map['created_by'] == null ? null : _parseInt(map['created_by']),
+      createdAt: map['created_at']?.toString(),
+      updatedAt: map['updated_at']?.toString(),
     );
+  }
+
+  static String formatPercent(double value) {
+    if (value == value.roundToDouble()) {
+      return '${value.toInt()}%';
+    }
+    return '${value.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '')}%';
   }
 
   static String formatRupiah(int amount) {
@@ -103,5 +121,15 @@ class ProductModel {
       }
     }
     return '${isNegative ? '-' : ''}Rp $buffer';
+  }
+
+  static int _parseInt(Object? value) {
+    if (value is num) return value.toInt();
+    return int.tryParse(value?.toString() ?? '') ?? 0;
+  }
+
+  static double _parseDouble(Object? value) {
+    if (value is num) return value.toDouble();
+    return double.tryParse(value?.toString() ?? '') ?? 0.0;
   }
 }
