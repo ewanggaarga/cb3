@@ -262,6 +262,7 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
   }
 
   Future<void> _confirmDelete(SalesHistoryModel entry) async {
+    if (_isReferral) return;
     HapticFeedback.lightImpact();
     final confirmed = await showModalBottomSheet<bool>(
       context: context,
@@ -665,16 +666,18 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
         separatorBuilder: (_, __) => const SizedBox(height: 12),
         itemBuilder: (_, index) {
           final entry = items[index];
+          final canEdit = !(_isReferral && entry.isReferralPaid);
+          final canDelete = !_isReferral;
           return _HistoryCard(
             entry: entry,
-            onEdit: () => _openForm(entry: entry),
+            onEdit: canEdit ? () => _openForm(entry: entry) : null,
             onShowNotes: entry.notes != null
                 ? () => _showNotesModal(entry)
                 : null,
             onOpenAttachment: entry.hasAttachment
                 ? () => _openAttachment(entry.attachmentUrl!)
                 : null,
-            onDelete: () => _confirmDelete(entry),
+            onDelete: canDelete ? () => _confirmDelete(entry) : null,
           );
         },
       ),
@@ -764,15 +767,15 @@ class _HistoryFilterChip extends StatelessWidget {
 class _HistoryCard extends StatelessWidget {
   const _HistoryCard({
     required this.entry,
-    required this.onEdit,
-    required this.onDelete,
+    this.onEdit,
+    this.onDelete,
     this.onShowNotes,
     this.onOpenAttachment,
   });
 
   final SalesHistoryModel entry;
-  final VoidCallback onEdit;
-  final VoidCallback onDelete;
+  final VoidCallback? onEdit;
+  final VoidCallback? onDelete;
   final VoidCallback? onShowNotes;
   final VoidCallback? onOpenAttachment;
 
@@ -826,35 +829,38 @@ class _HistoryCard extends StatelessWidget {
                   ),
                 ),
               ),
-              PopupMenuButton<String>(
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(),
-                icon: const Icon(
-                  Icons.more_vert_rounded,
-                  size: 20,
-                  color: AppColors.textSecondary,
+              if (onEdit != null || onDelete != null)
+                PopupMenuButton<String>(
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(),
+                  icon: const Icon(
+                    Icons.more_vert_rounded,
+                    size: 20,
+                    color: AppColors.textSecondary,
+                  ),
+                  onSelected: (value) {
+                    if (value == 'edit') {
+                      onEdit?.call();
+                    } else if (value == 'delete') {
+                      onDelete?.call();
+                    }
+                  },
+                  itemBuilder: (_) => [
+                    if (onEdit != null)
+                      const PopupMenuItem(
+                        value: 'edit',
+                        child: Text('Edit Riwayat'),
+                      ),
+                    if (onDelete != null)
+                      const PopupMenuItem(
+                        value: 'delete',
+                        child: Text(
+                          'Hapus',
+                          style: TextStyle(color: AppColors.danger),
+                        ),
+                      ),
+                  ],
                 ),
-                onSelected: (value) {
-                  if (value == 'edit') {
-                    onEdit();
-                  } else if (value == 'delete') {
-                    onDelete();
-                  }
-                },
-                itemBuilder: (_) => const [
-                  PopupMenuItem(
-                    value: 'edit',
-                    child: Text('Edit Riwayat'),
-                  ),
-                  PopupMenuItem(
-                    value: 'delete',
-                    child: Text(
-                      'Hapus',
-                      style: TextStyle(color: AppColors.danger),
-                    ),
-                  ),
-                ],
-              ),
             ],
           ),
           const SizedBox(height: 10),
